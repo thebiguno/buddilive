@@ -96,6 +96,7 @@ export function ChangePasswordEditor({ open, onClose }) {
           <FormRow label={t('CURRENT_PASSWORD', 'Current Password')}>
             <Input
               type="password"
+              data-testid="current-password"
               className="flex-1"
               value={currentPassword}
               onChange={e => setCurrentPassword(e.target.value)}
@@ -107,6 +108,7 @@ export function ChangePasswordEditor({ open, onClose }) {
             <div className="flex gap-1.5 flex-1">
               <Input
                 type="password"
+                data-testid="new-password"
                 className="flex-1"
                 value={newPassword}
                 onChange={handleNewPasswordChange}
@@ -114,6 +116,7 @@ export function ChangePasswordEditor({ open, onClose }) {
               />
               <Input
                 type="password"
+                data-testid="confirm-password"
                 className="flex-1"
                 value={confirmPassword}
                 onChange={e => setConfirmPassword(e.target.value)}

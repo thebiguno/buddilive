@@ -55,6 +55,7 @@ function TreeNode({ node, depth, selectedId, focusedId, onSelect, expandedSet, o
       >
         {hasChildren ? (
           <button
+            data-testid="tree-toggle"
             className="mr-1 text-gray-500 hover:text-gray-800 flex-shrink-0"
             onClick={e => { e.stopPropagation(); onToggle(node.id); }}
           >

@@ -23,7 +23,28 @@
 		<fileset dir="WebContent/WEB-INF/lib" includes="*.jar"/>
 	</path>
 
-	<target name="war-all" depends="war-buddilive,war-buddilive-test" description="Build both test and prod server instances"/>
+	<target name="compile-classes" description="Compile the Java sources into build/classes (used by the backend test harness)">
+		<mkdir dir="build/classes"/>
+		<javac
+			release="21" 
+			includeantruntime="false" 
+			deprecation="true" 
+			optimize="true" 
+			includes="**/*.java" 
+			destdir="build/classes" 
+			debug="true" 
+			debuglevel="lines,vars,source" 
+			classpathref="classpath">
+			<src path="src"/>
+		</javac>
+	</target>
+	<target name="test" depends="compile-classes" description="Compile into build/classes and run the full test suite (backend + frontend)">
+		<exec executable="npm" failonerror="true">
+			<arg value="test"/>
+		</exec>
+	</target>
+
+	<target name="war-all" depends="test,war-buddilive,war-buddilive-test" description="Build both test and prod server instances"/>
 
 	<target name="update-dependencies" description="Refresh vendored Java libraries using Maven">
 		<exec executable="sh" failonerror="true">
@@ -49,13 +70,13 @@
 		</exec>
 	</target>
 
-	<target name="war-buddilive" depends="jar,vite-build" description="Build Buddi Live server instance">
+	<target name="war-buddilive" depends="test,jar,vite-build" description="Build Buddi Live server instance">
 		<antcall target="bundle-war" inheritrefs="true" inheritall="false">
 			<param name="conf" value="server"/>
 			<param name="war-name" value="buddilive"/>
 		</antcall>
 	</target>
-	<target name="war-buddilive-test" depends="jar,vite-build" description="Build Buddi Live Test server instance">
+	<target name="war-buddilive-test" depends="test,jar,vite-build" description="Build Buddi Live Test server instance">
 		<antcall target="bundle-war" inheritrefs="true" inheritall="false">
 			<param name="conf" value="test"/>
 			<param name="war-name" value="buddilive-test"/>

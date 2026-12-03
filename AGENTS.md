@@ -96,6 +96,21 @@ Use the shared test account for all testing instead of real accounts:
 - Additional throwaway accounts may be created for specific scenarios (e.g. a fresh user for a bug repro), but they must be deleted after the test — remove the row from `users`; the foreign keys cascade to `sources`, `entries`, `splits`, `transactions`, `scheduledtransactions`, `scheduledsplits`, `user_activations`, and `user_totp_backups`.
 - 2FA is not enabled on this account. If it is ever enabled, store the 2FA secret in `AGENTS-SECRETS.md` (not in git) and update that file.
 
+## Testing (backend + frontend)
+
+`npm test` runs the whole suite (backend then frontend; both always run, so a failure in one half cannot mask the other — see `scripts/run-tests.mjs`). `npm run test:backend` and `npm run test:frontend` run the halves separately. Requires Node >= 22.12 (vitest 5).
+
+**Backend** (`test/backend/`, `node:test`): each test file runs in its own process with its own server instance on a free port (files run in parallel). Per file: check PostgreSQL is accepting connections (aborts with an error if not), sweep users left behind by a previously killed run (see state file below), start the local server, run the tests, then delete every throwaway user the file created (HTTP delete, psql fallback) and stop the server.
+
+- `data.test.mjs` — one shared user for the file (created in `before`, deleted in `after`); the user is never mutated, so its session cookie stays valid. Covers the home page, unauthenticated access, account/category/transaction/scheduled-transaction CRUD.
+- `auth.test.mjs` — one user per test (each test registers + activates + logs in its own throwaway user, because the tests need different user states). Covers register/activate/login, duplicate registration, invalid activation, wrong password, HTTP user delete, and enable-encryption + change-password (the regression test for the re-encryption fix).
+
+Throwaway users are recorded in `build/test-state-<file>.json` (gitignored) as they are created and removed as they are cleaned up, so a hard-killed run (SIGKILL, reboot) cannot leak users — the next run sweeps them before proceeding. The `users` row delete cascades to `sources`, `entries`, `splits`, `transactions`, `scheduledtransactions`, `scheduledsplits`, `user_activations`, and `user_totp_backups`. The deletion itself is exercised through the API (`POST /data/userpreferences` with `action: "delete"`); psql is only the fallback. Requires a compiled `build/classes` (see Compile) and a `WebContent/WEB-INF/classes/config.properties` (see README.md).
+
+**Frontend** (`WebContent/react-ui/`, Vitest + React Testing Library): component and logic tests, run with `npm --prefix WebContent/react-ui test`. Tests live in `src/test/`. Component tests call `mockApi()` (in `src/test/mock-api.js`) in `beforeEach` to replace the `api` methods with spies, then override per test (e.g. `api.accounts.list.mockResolvedValue(...)`); the real `api` module is tested in `api.test.js` against a stubbed global `fetch`. `src/test/setup.js` unmounts the DOM, unstubbed globals, and restores spies after every test (vitest runs without `globals`).
+
+Add new tests in the matching location: `test/backend/*.test.mjs` for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage. The server log for backend tests is written to `build/test-server.log`.
+
 ## Fixing a bug (standard process)
 
 For every bug that is fixed, do not fix-and-pray. Follow this order every time:
@@ -105,7 +120,11 @@ For every bug that is fixed, do not fix-and-pray. Follow this order every time:
 3. Make the fix in the source, then recompile (see Compile) and restart the server.
 4. **Verify the resolution** — re-run the exact same scenario against the fixed server and confirm the failure is gone: HTTP 200 + expected data, encrypted fields decrypting correctly, and the DB state (e.g. the re-encrypted `encryption_key`).
 5. Stop the server (see above). This is part of the default process, not optional.
-6. Commit with a description of what changed (e.g. `fix: re-encrypt encryption key on password change` with the full explanation in the commit body). Do not commit changes to `WebContent/WEB-INF/classes/config.properties`.
+6. Commit with a short description of what changed (see Commit messages). Do not commit changes to `WebContent/WEB-INF/classes/config.properties`.
+
+## Commit messages
+
+Keep commit messages to a one-line subject plus one or two high-level sentences describing what changed — no long itemized bodies. Details belong in the PR/issue description, not the commit body.
 
 # Coding style
 
