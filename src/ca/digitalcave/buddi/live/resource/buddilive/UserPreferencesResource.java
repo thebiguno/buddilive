@@ -3,6 +3,8 @@ package ca.digitalcave.buddi.live.resource.buddilive;
 import java.io.IOException;
 import java.util.Currency;
 
+import javax.crypto.SecretKey;
+
 import org.apache.commons.lang3.LocaleUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.session.SqlSession;
@@ -26,6 +28,7 @@ import ca.digitalcave.buddi.live.db.util.DataUpdater;
 import ca.digitalcave.buddi.live.db.util.DatabaseException;
 import ca.digitalcave.buddi.live.model.User;
 import ca.digitalcave.buddi.live.util.LocaleUtil;
+import ca.digitalcave.moss.crypto.Crypto;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.crypto.DefaultHash;
 import ca.digitalcave.moss.restlet.plugin.AuthenticationHelper;
@@ -123,9 +126,16 @@ public class UserPreferencesResource extends ServerResource {
 				final String currentPassword = json.getString("currentPassword");
 				final String newPassword = json.getString("newPassword");
 				if (!DefaultHash.verify(user.getSecretString(), currentPassword)) throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation(getRequest()).getString("INCORRECT_PASSWORD"));
+				//If the user's data is encrypted, capture the encryption key (still decryptable with the current password) so it can be re-encrypted with the new password below.
+				final SecretKey encryptionKey = user.isEncrypted() ? user.getDecryptedSecretKey() : null;
 				final String hashedSecret = authenticationHelper.getHash().generate(newPassword);
 				int count = sqlSession.getMapper(Users.class).updateUserSecret(user, hashedSecret);
 				if (count != 1) throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
+				if (encryptionKey != null){
+					user.setEncryptionKey(application.getCrypto().encrypt(newPassword, Crypto.encodeSecretKey(encryptionKey)));
+					count = sqlSession.getMapper(Users.class).updateUserEncryptionKey(user);
+					if (count != 1) throw new DatabaseException(String.format("Encryption key update failed; expected 1 row, returned %s", count));
+				}
 			}
 			else if ("delete".equals(action)){
 				//Everything in the system will cascade from sources, transactions, and users

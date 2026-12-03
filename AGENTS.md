@@ -1,3 +1,104 @@
+# Running the program (BuddiLiveStandalone)
+
+This is the command-line equivalent of the Eclipse launch of `BuddiLiveStandalone`
+(Project → Clean, then launch). The app listens on
+`http://localhost:8686/buddilive/` by default.
+
+## Prerequisites
+
+- JDK 21+ (Homebrew `openjdk`):
+
+  ```sh
+  export JAVA_HOME="$(brew --prefix openjdk)/libexec/openjdk.jdk/Contents/Home"
+  export PATH="$JAVA_HOME/bin:$PATH"
+  ```
+
+- A running PostgreSQL instance on `localhost:5432` (see check below).
+- The sibling `ca.digitalcave.moss.restlet` checkout at `../ca.digitalcave.moss.restlet`,
+  compiled (its `bin/` must contain the `ca.digitalcave.moss.restlet` classes).
+
+## Check PostgreSQL is running (do this BEFORE every launch)
+
+```sh
+# Either:
+pg_isready -h localhost -p 5432
+# Postgres.app installs it here if it is not on PATH:
+/Applications/Postgres.app/Contents/Versions/18/bin/pg_isready -h localhost -p 5432
+# Fallback (works without Postgres tools installed):
+nc -z localhost 5432
+```
+
+If PostgreSQL is not accepting connections, start it (e.g. Postgres.app, or
+`brew services start postgresql`) and re-check. Do not start the app against a
+stopped database.
+
+## Compile
+
+`build/classes` is what Eclipse uses; recompile after any source change:
+
+```sh
+mkdir -p build/classes
+find src -name '*.java' | sort | xargs javac --release 21 -encoding UTF-8 \
+  -cp "lib/*:WebContent/WEB-INF/lib/*:../ca.digitalcave.moss.restlet/bin" \
+  -d build/classes
+```
+
+## Run
+
+```sh
+java -cp "build/classes:src:../ca.digitalcave.moss.restlet/bin:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/lib/*" \
+  ca.digitalcave.buddi.live.BuddiLiveStandalone
+```
+
+The classpath mirrors the Eclipse launch: this project's compiled output
+(`build/classes`), the sibling Moss Restlet project's compiled output (`bin`),
+`WebContent/WEB-INF/classes` (translation resources), the `/lib` jars (Jetty,
+Jakarta servlet API, Derby — local Eclipse-only libraries, not packaged in the
+Tomcat WARs) and the web app's own `WebContent/WEB-INF/lib`. The `src` entry is
+required so the MyBatis mapper XML files under `src/ca/digitalcave/buddi/live/db/`
+are on the classpath.
+
+To run in the background (logs to `/tmp/buddilive.log`):
+
+```sh
+nohup java -cp "build/classes:src:../ca.digitalcave.moss.restlet/bin:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/lib/*" \
+  ca.digitalcave.buddi.live.BuddiLiveStandalone > /tmp/buddilive.log 2>&1 &
+```
+
+Override the port/web root with `-Dbuddilive.port=<port>` and
+`-Dbuddilive.webRoot=<path>` (the standalone launcher reads these system
+properties). Confirm readiness by fetching `http://localhost:8686/buddilive/`
+(expect HTTP 200 and `<title>Buddi Live</title>` in the body).
+
+The app reads its database config from
+`WebContent/WEB-INF/classes/config.properties` (gitignored; local PostgreSQL
+config for the dev server). Do not commit changes to it.
+## Stop the server (do this by default every time)
+
+Stop the background server at the end of the task — do not leave it running:
+
+```sh
+pkill -f ca.digitalcave.buddi.live.BuddiLiveStandalone
+```
+
+Or, if you have the PID from the background launch, `kill <pid>`. Verify it is gone with:
+
+```sh
+ps aux | grep BuddiLiveStandalone | grep -v grep
+```
+(expect no output).
+
+## Fixing a bug (standard process)
+
+For every bug that is fixed, do not fix-and-pray. Follow this order every time:
+
+1. Check PostgreSQL is running (see above), then start the server (see Run).
+2. **Recreate the bug with the live server** — drive the real flow over HTTP (register a fresh user, enable encryption, create data, trigger the failing operation) and capture the failure (HTTP status + response body, plus the server log at `/tmp/buddilive.log`).
+3. Make the fix in the source, then recompile (see Compile) and restart the server.
+4. **Verify the resolution** — re-run the exact same scenario against the fixed server and confirm the failure is gone: HTTP 200 + expected data, encrypted fields decrypting correctly, and the DB state (e.g. the re-encrypted `encryption_key`).
+5. Stop the server (see above). This is part of the default process, not optional.
+6. Commit with a description of what changed (e.g. `fix: re-encrypt encryption key on password change` with the full explanation in the commit body). Do not commit changes to `WebContent/WEB-INF/classes/config.properties`.
+
 # Coding style
 
 - Put `if`, `else if`, and `else` clauses on their own lines. Place `else if` and `else` on the line after the preceding block's closing brace, never on the same line as `}`.
