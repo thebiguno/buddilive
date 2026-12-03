@@ -11,7 +11,7 @@
 // Each file uses its own state file because the files run in parallel.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -260,6 +260,12 @@ export async function login(baseUrl, email, password) {
     return { status: res.status, body, cookie };
 }
 
+/** Extract the cookie header value from a fetch response. */
+export function cookieFrom(res) {
+    const setCookies = res.headers.getSetCookie?.() ?? [];
+    return setCookies.map((c) => c.split(';')[0]).join('; ');
+}
+
 export function authedFetch(url, cookie, options = {}) {
     const { json, ...rest } = options;
     const headers = { ...(rest.headers || {}) };
@@ -404,60 +410,71 @@ export function forgetUser(name, email) {
 
 // ------------------------------------------------------- data fixtures
 
-/** Insert a checking account and return the tree node for it. */
-export async function insertAccount(u, name = 'Test Checking') {
+/** Flatten a tree of {children: [...]} nodes into a flat list of nodes. */
+export function flattenTree(nodes) {
+    const out = [];
+    for (const node of nodes || []) {
+        out.push(node);
+        if (Array.isArray(node.children)) out.push(...flattenTree(node.children));
+    }
+    return out;
+}
+
+/** Insert an account and return the tree node for it. */
+export async function insertAccount(u, name = 'Test Checking', opts = {}) {
     const res = await authedFetch(`${u.baseUrl}data/accounts`, u.cookie, {
         method: 'POST',
         json: {
             action: 'insert',
             name,
-            accountType: 'Checking',
-            type: 'D',
-            startBalance: '1000.00',
-            startDate: '2026-01-01',
+            accountType: opts.accountType ?? 'Checking',
+            type: opts.type ?? 'D',
+            startBalance: opts.startBalance ?? '1000.00',
+            startDate: opts.startDate ?? '2026-01-01',
         },
     });
     const body = await res.json().catch(() => ({}));
     assert.equal(res.status, 200, `account insert failed: HTTP ${res.status} ${JSON.stringify(body)}`);
     assert.equal(body.success, true);
 
-    const listRes = await authedFetch(`${u.baseUrl}data/accounts.json`, u.cookie);
-    const listBody = await listRes.json();
-    const allAccounts = (listBody.children || [])
-        .flatMap((node) => (Array.isArray(node.children) ? node.children : []))
-        .filter((node) => node.nodeType === 'account');
-    const inserted = allAccounts.find((node) => node.name === name);
-    assert.ok(inserted, `inserted account not found in tree: ${JSON.stringify(listBody)}`);
+    const inserted = (await listAccounts(u)).find((node) => node.name === name);
+    assert.ok(inserted, `inserted account not found in tree: ${name}`);
     return inserted;
 }
 
-/** Insert an expense category and return the list node for it. */
-export async function insertCategory(u, name = 'Food') {
+/** Insert a category and return the list node for it. */
+export async function insertCategory(u, name = 'Food', opts = {}) {
     const res = await authedFetch(`${u.baseUrl}data/categories`, u.cookie, {
         method: 'POST',
         json: {
             action: 'insert',
             name,
-            type: 'E',
-            periodType: 'MONTH',
-            parent: null,
+            type: opts.type ?? 'E',
+            periodType: opts.periodType ?? 'MONTH',
+            parent: opts.parent ?? null,
         },
     });
     const body = await res.json().catch(() => ({}));
     assert.equal(res.status, 200, `category insert failed: HTTP ${res.status} ${JSON.stringify(body)}`);
     assert.equal(body.success, true);
 
-    // Find the created category by listing (it may not yet have an entry).
-    const listRes = await authedFetch(`${u.baseUrl}data/categories.json?periodType=MONTH&date=2026-01-15`, u.cookie);
-    assert.equal(listRes.status, 200, `category list failed: HTTP ${listRes.status}`);
-    const listBody = await listRes.json();
-    const inserted = (listBody.children || []).find((node) => node.name === name);
-    assert.ok(inserted, `category not found in list: ${JSON.stringify(listBody)}`);
+    const inserted = (await listCategories(u, { periodType: opts.periodType ?? 'MONTH', date: opts.date ?? '2026-01-15' }))
+        .find((node) => node.name === name);
+    assert.ok(inserted, `category not found in list: ${name}`);
     return inserted;
 }
 
-/** Insert a single-split transaction from one account to one category. */
-export async function insertTransaction(u, { description = 'Test Transaction', number = 'T-001', date = '2026-01-15', fromId, toId, memo = 'Test memo' }) {
+/** Insert a transaction. `splits` defaults to a single split. */
+export async function insertTransaction(u, {
+    description = 'Test Transaction',
+    number = 'T-001',
+    date = '2026-01-15',
+    fromId,
+    toId,
+    memo = 'Test memo',
+    amount = '25.00',
+    splits = null,
+} = {}) {
     const res = await authedFetch(`${u.baseUrl}data/transactions`, u.cookie, {
         method: 'POST',
         json: {
@@ -465,7 +482,7 @@ export async function insertTransaction(u, { description = 'Test Transaction', n
             description,
             number,
             date,
-            splits: [{ amount: '25.00', fromId, toId, memo }],
+            splits: splits ?? [{ amount, fromId, toId, memo }],
         },
     });
     const body = await res.json().catch(() => ({}));
@@ -473,26 +490,283 @@ export async function insertTransaction(u, { description = 'Test Transaction', n
     assert.equal(body.success, true);
 }
 
-/** Insert a monthly scheduled transaction from one account to one category. */
-export async function insertScheduledTransaction(u, { fromId, toId }) {
+/** Insert a scheduled transaction. */
+export async function insertScheduledTransaction(u, {
+    name = 'Test Scheduled',
+    description = 'Test Scheduled Transaction',
+    number = 'ST-001',
+    start = '2026-01-01',
+    end = null,
+    repeat = 'SCHEDULE_FREQUENCY_MONTHLY_BY_DATE',
+    scheduleDay = 1,
+    scheduleWeek = 0,
+    scheduleMonth = 0,
+    fromId,
+    toId,
+    memo = 'Test scheduled memo',
+    amount = '25.00',
+} = {}) {
     const res = await authedFetch(`${u.baseUrl}data/scheduledtransactions`, u.cookie, {
         method: 'POST',
         json: {
             action: 'insert',
-            name: 'Test Scheduled',
-            scheduleDay: 1,
-            scheduleWeek: 0,
-            scheduleMonth: 0,
-            repeat: 'SCHEDULE_FREQUENCY_MONTHLY_BY_DATE',
-            start: '2026-01-01',
+            name,
+            scheduleDay,
+            scheduleWeek,
+            scheduleMonth,
+            repeat,
+            start,
+            ...(end ? { end } : {}),
             transaction: {
-                description: 'Test Scheduled Transaction',
-                number: 'ST-001',
-                splits: [{ amount: '25.00', fromId, toId, memo: 'Test scheduled memo' }],
+                description,
+                number,
+                splits: [{ amount, fromId, toId, memo }],
             },
         },
     });
     const body = await res.json().catch(() => ({}));
     assert.equal(res.status, 200, `scheduled transaction insert failed: HTTP ${res.status} ${JSON.stringify(body)}`);
     assert.equal(body.success, true);
+}
+
+/** Insert a budget entry for a category via the 'set' action. */
+export async function insertBudgetEntry(u, categoryId, amount, date = '2026-12-01', periodType = 'MONTH') {
+    const res = await authedFetch(`${u.baseUrl}data/categories`, u.cookie, {
+        method: 'POST',
+        json: { action: 'set', categoryId, amount, date, periodType },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `budget entry insert failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+}
+
+// --------------------------------------------------------- list helpers
+
+/** GET /data/accounts.json and return the flat list of account nodes. */
+export async function listAccounts(u) {
+    const res = await authedFetch(`${u.baseUrl}data/accounts.json`, u.cookie);
+    assert.equal(res.status, 200, `accounts list failed: HTTP ${res.status}`);
+    const body = await res.json();
+    return flattenTree(body.children).filter((node) => node.nodeType === 'account');
+}
+
+/** GET /data/categories.json and return the flat list of category nodes. */
+export async function listCategories(u, { periodType = 'MONTH', date = '2026-01-15' } = {}) {
+    const res = await authedFetch(`${u.baseUrl}data/categories.json?periodType=${periodType}&date=${date}`, u.cookie);
+    assert.equal(res.status, 200, `category list failed: HTTP ${res.status}`);
+    const body = await res.json();
+    return flattenTree(body.children);
+}
+
+/** GET /data/transactions.json and return the rows for `source`. */
+export async function listTransactions(u, { source, start = 0, limit = 10 } = {}) {
+    const q = new URLSearchParams({ source: String(source), start: String(start), limit: String(limit) });
+    const res = await authedFetch(`${u.baseUrl}data/transactions.json?${q}`, u.cookie);
+    assert.equal(res.status, 200, `transaction list failed: HTTP ${res.status}`);
+    const body = await res.json();
+    return body.data || [];
+}
+
+/** GET /data/scheduledtransactions.json and return the rows. */
+export async function listScheduledTransactions(u) {
+    const res = await authedFetch(`${u.baseUrl}data/scheduledtransactions.json`, u.cookie);
+    assert.equal(res.status, 200, `scheduled transaction list failed: HTTP ${res.status}`);
+    const body = await res.json();
+    return body.data || [];
+}
+
+// --------------------------------------------------- mutations
+
+/** Update an account (all fields required). Returns the parsed body. */
+export async function updateAccount(u, id, opts = {}) {
+    const res = await authedFetch(`${u.baseUrl}data/accounts`, u.cookie, {
+        method: 'POST',
+        json: {
+            action: 'update',
+            id,
+            name: opts.name,
+            accountType: opts.accountType ?? 'Checking',
+            type: opts.type ?? 'D',
+            startBalance: opts.startBalance ?? '1000.00',
+            startDate: opts.startDate ?? '2026-01-01',
+        },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `account update failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Delete an account (hard delete, or soft delete when referenced). */
+export async function deleteAccount(u, id) {
+    const res = await authedFetch(`${u.baseUrl}data/accounts`, u.cookie, {
+        method: 'POST',
+        json: { action: 'delete', id },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `account delete failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Undelete an account. */
+export async function undeleteAccount(u, id) {
+    const res = await authedFetch(`${u.baseUrl}data/accounts`, u.cookie, {
+        method: 'POST',
+        json: { action: 'undelete', id },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `account undelete failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Update a category. */
+export async function updateCategory(u, id, opts = {}) {
+    const res = await authedFetch(`${u.baseUrl}data/categories`, u.cookie, {
+        method: 'POST',
+        json: {
+            action: 'update',
+            id,
+            name: opts.name,
+            type: opts.type ?? 'E',
+            periodType: opts.periodType ?? 'MONTH',
+            parent: opts.parent ?? null,
+        },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `category update failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Delete a category (hard delete, or soft delete when referenced). */
+export async function deleteCategory(u, id) {
+    const res = await authedFetch(`${u.baseUrl}data/categories`, u.cookie, {
+        method: 'POST',
+        json: { action: 'delete', id },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `category delete failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Undelete a category. */
+export async function undeleteCategory(u, id) {
+    const res = await authedFetch(`${u.baseUrl}data/categories`, u.cookie, {
+        method: 'POST',
+        json: { action: 'undelete', id },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `category undelete failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Update a transaction (splits required). */
+export async function updateTransaction(u, id, opts = {}) {
+    const res = await authedFetch(`${u.baseUrl}data/transactions`, u.cookie, {
+        method: 'POST',
+        json: {
+            action: 'update',
+            id,
+            description: opts.description ?? 'Test Transaction',
+            number: opts.number ?? 'T-001',
+            date: opts.date ?? '2026-01-15',
+            splits: opts.splits ?? [],
+        },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `transaction update failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Delete a transaction. */
+export async function deleteTransaction(u, id) {
+    const res = await authedFetch(`${u.baseUrl}data/transactions`, u.cookie, {
+        method: 'POST',
+        json: { action: 'delete', id },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `transaction delete failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Update a scheduled transaction. */
+export async function updateScheduledTransaction(u, id, opts = {}) {
+    const res = await authedFetch(`${u.baseUrl}data/scheduledtransactions`, u.cookie, {
+        method: 'POST',
+        json: {
+            action: 'update',
+            id,
+            name: opts.name ?? 'Test Scheduled',
+            scheduleDay: opts.scheduleDay ?? 1,
+            scheduleWeek: opts.scheduleWeek ?? 0,
+            scheduleMonth: opts.scheduleMonth ?? 0,
+            repeat: opts.repeat ?? 'SCHEDULE_FREQUENCY_MONTHLY_BY_DATE',
+            start: opts.start ?? '2026-01-01',
+            ...(opts.end ? { end: opts.end } : {}),
+            transaction: {
+                description: opts.description ?? 'Test Scheduled Transaction',
+                number: opts.number ?? 'ST-001',
+                splits: opts.splits ?? [{ amount: '25.00', fromId: opts.fromId, toId: opts.toId, memo: 'Test scheduled memo' }],
+            },
+        },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `scheduled transaction update failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+/** Delete a scheduled transaction. */
+export async function deleteScheduledTransaction(u, id) {
+    const res = await authedFetch(`${u.baseUrl}data/scheduledtransactions`, u.cookie, {
+        method: 'POST',
+        json: { action: 'delete', id },
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 200, `scheduled transaction delete failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+    assert.equal(body.success, true);
+    return body;
+}
+
+// ------------------------------------------------------- TOTP helpers
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/** Decode a base32 string (RFC 4648, uppercase, no padding required). */
+export function base32Decode(secret) {
+    const clean = secret.toUpperCase().replace(/=+$/, '');
+    let bits = 0;
+    let value = 0;
+    const bytes = [];
+    for (const ch of clean) {
+        const idx = BASE32_ALPHABET.indexOf(ch);
+        if (idx === -1) throw new Error(`Invalid base32 character: ${ch}`);
+        value = (value << 5) | idx;
+        bits += 5;
+        if (bits >= 8) {
+            bits -= 8;
+            bytes.push((value >> bits) & 0xff);
+        }
+    }
+    return Buffer.from(bytes);
+}
+
+/** Generate a standard TOTP token (RFC 6238, SHA-1, 6 digits, 30s period). */
+export function generateTotp(secret, { period = 30, digits = 6 } = {}) {
+    const counter = Math.floor(Date.now() / 1000 / period);
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64BE(BigInt(counter));
+    const hmac = createHmac('sha1', base32Decode(secret)).update(buf).digest();
+    const offset = hmac[hmac.length - 1] & 0x0f;
+    const binary = ((hmac[offset] & 0x7f) * 0x1000000)
+        + (hmac[offset + 1] << 16)
+        + (hmac[offset + 2] << 8)
+        + hmac[offset + 3];
+    return String(binary % 10 ** digits).padStart(digits, '0');
 }

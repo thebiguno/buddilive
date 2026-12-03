@@ -123,8 +123,7 @@ public class Category extends Source {
 			final double totalDays = categoryPeriod.getDaysInPeriod(startDate);
 			final double daysBetween = DateUtil.getDaysBetween(startDate, endDate, true);
 			final BigDecimal result = new BigDecimal(totalAmount.doubleValue() * (daysBetween / totalDays));
-			result.setScale(2, RoundingMode.HALF_EVEN);
-			return result;
+			return result.setScale(2, RoundingMode.HALF_EVEN);
 		}
 		//If the start date and end date are different, then we need to add each period separately, using the same
 		// rules as the simple case above.
