@@ -21,14 +21,11 @@ The launcher uses parent-first class loading because Eclipse and Ant already
 provide the application and Restlet libraries. Keep `WebContent/WEB-INF/classes`
 on the launch classpath for translation resources; `.classpath` and `ant run`
 include it. This prevents separate Restlet copies from causing a class-cast error.
-Keep the `ca.digitalcave.moss.restlet` checkout beside this project and open both
-in Eclipse. The project reference is retained so source edits and breakpoints in
-Moss work while running Buddi Live. Both projects use matching Restlet 2.6.1 and
-Jakarta Servlet 6 libraries. Ant builds Moss from source before compiling Buddi
-Live, and packages that newly built Moss JAR in each WAR. No bundled Moss Restlet
-JAR is used. Set `-Dmoss.project=/path/to/ca.digitalcave.moss.restlet` for Ant if the
-checkout is elsewhere. Refresh and clean both projects after upgrading. If an
-existing launch configuration overrides the classpath, restore its defaults.
+The Moss Restlet library is used as a compiled JAR checked in at
+`WebContent/WEB-INF/lib/moss-restlet-*.jar`. The JAR is produced from the sibling
+`ca.digitalcave.moss.restlet` checkout (`ant jar` there) and copied into
+`WebContent/WEB-INF/lib/`. It is packaged in each WAR. If an existing launch
+configuration overrides the classpath, restore its defaults.
 
 `ant jar` compiles the Java application. `ant war-all` also builds the React UI
 and produces both deployment WARs; it requires Node.js 22.12+ and installed UI packages
@@ -58,7 +55,7 @@ removed servlet deployment. Commons Email uses its latest stable
 1.x release. FileUpload uses the current Jakarta Servlet 6 milestone, 2.0.0-M5,
 to avoid the deprecated request API in 1.x. Jackson uses the current 2.x line.
 TOTP remains at its latest release, 1.7.1. Moss Common and Crypto remain private
-JARs. Moss Restlet is compiled from the sibling source project on every Ant build.
+JARs. Moss Restlet is a compiled JAR checked in at `WebContent/WEB-INF/lib/`.
 The Tomcat migration tool remains at its current release, 1.0.13.
 
 ## Startup smoke test
@@ -68,8 +65,8 @@ temporary web root and Derby database, checks the rendered home page and JSON
 error handling, then restarts to check that migrations are not reapplied.
 It does not use your configured database. Set `JAVA_HOME` as above.
 The local test keeps application classes outside the web root to reproduce
-Eclipse's launch layout and verifies that Moss classes load from the sibling
-source build. The WAR test puts only the launcher and container
+Eclipse's launch layout and verifies that Moss classes load from the bundled
+JAR. The WAR test puts only the launcher and container
 libraries on the parent classpath, so application classes load from the WAR.
 
 After building WARs, test the converted deployment libraries as well:

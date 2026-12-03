@@ -16,12 +16,9 @@
 	
 	<!-- Set up all the project specific properties -->
 	<property name="PROJECT_SHORT_NAME" value="buddilive"/>
-	<property name="moss.project" location="../ca.digitalcave.moss.restlet"/>
 	<property name="jakartaee.migration.lib" location="lib/jakartaee-migration-1.0.13/lib"/>
 
 	<path id="classpath">
-		<pathelement location="${moss.project}/build/classes"/>
-		<pathelement location="${moss.project}/src"/>
 		<fileset dir="lib" includes="*.jar"/>
 		<fileset dir="WebContent/WEB-INF/lib" includes="*.jar"/>
 	</path>
@@ -90,9 +87,6 @@
 			<lib dir="WebContent/WEB-INF/lib">
 				<include name="*.jar"/>
 			</lib>
-			<lib dir="${moss.project}/build/dist">
-				<include name="moss-restlet-*.jar"/>
-			</lib>
 			<lib dir="build/temp/lib">
 				<include name="*.jar"/>
 			</lib>
@@ -137,11 +131,7 @@
 		</jar>
 	</target>
 
-	<target name="compile-moss" description="Build the sibling Moss source project">
-		<ant dir="${moss.project}" target="jar" inheritall="false"/>
-	</target>
-
-	<target name="compile" depends="clean,compile-moss">
+	<target name="compile" depends="clean">
 		<mkdir dir="build/temp/bin"/>
 		<javac
 			release="21"

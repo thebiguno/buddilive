@@ -14,8 +14,7 @@ This is the command-line equivalent of the Eclipse launch of `BuddiLiveStandalon
   ```
 
 - A running PostgreSQL instance on `localhost:5432` (see check below).
-- The sibling `ca.digitalcave.moss.restlet` checkout at `../ca.digitalcave.moss.restlet`,
-  compiled (its `bin/` must contain the `ca.digitalcave.moss.restlet` classes).
+- The Moss Restlet library JAR (`WebContent/WEB-INF/lib/moss-restlet-*.jar`), produced from the sibling `ca.digitalcave.moss.restlet` checkout (`ant jar` there).
 
 ## Check PostgreSQL is running (do this BEFORE every launch)
 
@@ -39,19 +38,19 @@ stopped database.
 ```sh
 mkdir -p build/classes
 find src -name '*.java' | sort | xargs javac --release 21 -encoding UTF-8 \
-  -cp "lib/*:WebContent/WEB-INF/lib/*:../ca.digitalcave.moss.restlet/bin" \
+  -cp "lib/*:WebContent/WEB-INF/lib/*" \
   -d build/classes
 ```
 
 ## Run
 
 ```sh
-java -cp "build/classes:src:../ca.digitalcave.moss.restlet/bin:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/lib/*" \
+java -cp "build/classes:src:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/lib/*" \
   ca.digitalcave.buddi.live.BuddiLiveStandalone
 ```
 
 The classpath mirrors the Eclipse launch: this project's compiled output
-(`build/classes`), the sibling Moss Restlet project's compiled output (`bin`),
+(`build/classes`), the bundled Moss Restlet JAR (`WebContent/WEB-INF/lib`),
 `WebContent/WEB-INF/classes` (translation resources), the `/lib` jars (Jetty,
 Jakarta servlet API, Derby — local Eclipse-only libraries, not packaged in the
 Tomcat WARs) and the web app's own `WebContent/WEB-INF/lib`. The `src` entry is
@@ -61,7 +60,7 @@ are on the classpath.
 To run in the background (logs to `/tmp/buddilive.log`):
 
 ```sh
-nohup java -cp "build/classes:src:../ca.digitalcave.moss.restlet/bin:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/lib/*" \
+nohup java -cp "build/classes:src:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/lib/*" \
   ca.digitalcave.buddi.live.BuddiLiveStandalone > /tmp/buddilive.log 2>&1 &
 ```
 

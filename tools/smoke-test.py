@@ -11,7 +11,6 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
 import zipfile
 
 
@@ -34,25 +33,9 @@ def check_startup(repo, java, web, database, log_path, existing, packaged):
         entries.extend(str(jar) for jar in (web / 'WEB-INF/lib').glob('slf4j-*.jar'))
     else:
         # Eclipse keeps compiled application classes outside WEB-INF/classes,
-        # and also puts WEB-INF/lib on the launcher's classpath.
-        # Include libraries contributed by referenced Eclipse projects, in
-        # classpath order, so stale sibling dependencies cannot escape testing.
-        referenced_libraries = []
-        moss_classes = None
-        for entry in ET.parse(repo / '.classpath').getroot().findall('classpathentry'):
-            project_path = entry.get('path', '')
-            if entry.get('kind') == 'src' and project_path.startswith('/'):
-                project = repo.parent / project_path.lstrip('/')
-                classes = project / 'build/classes'
-                assert classes.is_dir(), f'Build the referenced project first: {project}'
-                referenced_libraries.extend([str(classes), str(project / 'src')])
-                if project.name == 'ca.digitalcave.moss.restlet':
-                    moss_classes = classes
-                for library in ET.parse(project / '.classpath').getroot().findall('classpathentry'):
-                    if library.get('kind') == 'lib':
-                        referenced_libraries.append(str(project / library.get('path')))
+        # and also puts WEB-INF/lib on the launcher's classpath. The bundled
+        # Moss Restlet JAR lives in WEB-INF/lib alongside the other libraries.
         entries = ['build/temp/bin', 'src', str(web / 'WEB-INF/classes'),
-                   *referenced_libraries,
                    'lib/*', 'WebContent/WEB-INF/lib/*']
     classpath = os.pathsep.join(entries)
     command = [java, f'-Dbuddilive.port={port}', f'-Dbuddilive.webRoot={web}',
@@ -95,11 +78,12 @@ def check_startup(repo, java, web, database, log_path, existing, packaged):
     assert 'NoClassDefFoundError' not in output, output
     assert 'Command execution complete' in output, output
     if not packaged:
-        assert moss_classes is not None, 'Expected the Eclipse Moss project dependency'
         class_log = Path(str(log_path) + '.classes').read_text()
         expected = 'ca.digitalcave.moss.restlet.CookieAuthenticator source: file:'
-        assert any(expected in line and str(moss_classes.resolve()) in line
-                   for line in class_log.splitlines()), 'Moss was not loaded from the compiled source project'
+        moss_jar = next((repo / 'WebContent/WEB-INF/lib').glob('moss-restlet-*.jar'), None)
+        assert moss_jar is not None, 'Expected a bundled Moss Restlet JAR in WEB-INF/lib'
+        assert any(expected in line and str(moss_jar.resolve()) in line
+                   for line in class_log.splitlines()), 'Moss was not loaded from the bundled JAR'
     if existing:
         assert 'no changesets to execute' in output, output
     else:
