@@ -87,12 +87,21 @@ ps aux | grep BuddiLiveStandalone | grep -v grep
 ```
 (expect no output).
 
+## Test account (reusable)
+
+Use the shared test account for all testing instead of real accounts:
+
+- Email: `buddilive-ai-test@digitalcave.ca`. The password is stored in `AGENTS-SECRETS.md` (gitignored — never commit it).
+- Reuse this account across testing sessions. Delete it and re-create it (via the register → activate → login flow) if the credentials leak, the data gets out of hand, or it needs a fresh reset.
+- Additional throwaway accounts may be created for specific scenarios (e.g. a fresh user for a bug repro), but they must be deleted after the test — remove the row from `users`; the foreign keys cascade to `sources`, `entries`, `splits`, `transactions`, `scheduledtransactions`, `scheduledsplits`, `user_activations`, and `user_totp_backups`.
+- 2FA is not enabled on this account. If it is ever enabled, store the 2FA secret in `AGENTS-SECRETS.md` (not in git) and update that file.
+
 ## Fixing a bug (standard process)
 
 For every bug that is fixed, do not fix-and-pray. Follow this order every time:
 
 1. Check PostgreSQL is running (see above), then start the server (see Run).
-2. **Recreate the bug with the live server** — drive the real flow over HTTP (register a fresh user, enable encryption, create data, trigger the failing operation) and capture the failure (HTTP status + response body, plus the server log at `/tmp/buddilive.log`).
+2. **Recreate the bug with the live server** — drive the real flow over HTTP with the shared test account (or a throwaway account that is deleted after the test): log in, enable encryption, create data, trigger the failing operation — and capture the failure (HTTP status + response body, plus the server log at `/tmp/buddilive.log`).
 3. Make the fix in the source, then recompile (see Compile) and restart the server.
 4. **Verify the resolution** — re-run the exact same scenario against the fixed server and confirm the failure is gone: HTTP 200 + expected data, encrypted fields decrypting correctly, and the DB state (e.g. the re-encrypted `encryption_key`).
 5. Stop the server (see above). This is part of the default process, not optional.
