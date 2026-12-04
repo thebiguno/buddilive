@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="ca.digitalcave.buddi.live.db.LoginSessions">
+	<resultMap id="session" type="ca.digitalcave.buddi.live.db.LoginSession">
+		<constructor>
+			<idArg column="id" javaType="string"/>
+			<arg column="user_id" javaType="_int"/>
+			<arg column="token_hash" javaType="string"/>
+			<arg column="auth_state" javaType="string"/>
+			<arg column="data_key" javaType="string"/>
+			<arg column="renewal_due" javaType="_boolean"/>
+			<arg column="current_token" javaType="_boolean"/>
+		</constructor>
+	</resultMap>
+
+	<select id="find" resultMap="session">
+		SELECT id, user_id, token_hash, auth_state, data_key,
+			CASE WHEN renew_after &lt;= CURRENT_TIMESTAMP THEN 'Y' ELSE 'N' END AS renewal_due,
+			CASE WHEN token_hash = #{hash} THEN 'Y' ELSE 'N' END AS current_token
+		FROM login_sessions
+		WHERE expires_at > CURRENT_TIMESTAMP
+			AND (token_hash = #{hash} OR (previous_hash = #{hash} AND previous_until > CURRENT_TIMESTAMP))
+	</select>
+
+	<insert id="insert">
+		INSERT INTO login_sessions (id, user_id, token_hash, auth_state, data_key, renew_after, expires_at)
+		VALUES (#{id}, #{userId}, #{hash}, #{auth}, #{key,jdbcType=VARCHAR},
+			CURRENT_TIMESTAMP + interval '5 minutes', CURRENT_TIMESTAMP + #{age} * interval '1 second')
+	</insert>
+
+	<update id="rotate">
+		UPDATE login_sessions SET
+			<choose>
+				<when test="overlap">
+					previous_hash = token_hash, previous_until = CURRENT_TIMESTAMP + interval '5 seconds',
+				</when>
+				<otherwise>
+					previous_hash = NULL, previous_until = NULL,
+				</otherwise>
+			</choose>
+			token_hash = #{newHash}, auth_state = #{auth},
+			<if test="key != null">data_key = #{key},</if>
+			renew_after = CURRENT_TIMESTAMP + interval '5 minutes',
+			expires_at = CURRENT_TIMESTAMP + #{age} * interval '1 second'
+		WHERE id = #{id} AND token_hash = #{oldHash} AND expires_at > CURRENT_TIMESTAMP
+	</update>
+
+	<update id="updateAuth">
+		UPDATE login_sessions SET auth_state = #{auth}
+		WHERE id = #{id} AND token_hash = #{hash} AND expires_at > CURRENT_TIMESTAMP
+	</update>
+
+	<update id="updateDataKey">
+		UPDATE login_sessions SET data_key = #{key,jdbcType=VARCHAR}
+		WHERE user_id = #{userId} AND expires_at > CURRENT_TIMESTAMP
+	</update>
+
+	<delete id="delete">DELETE FROM login_sessions WHERE id = #{id}</delete>
+	<delete id="deleteForUser">DELETE FROM login_sessions WHERE user_id = #{userId}</delete>
+	<delete id="deleteExpired">
+		DELETE FROM login_sessions WHERE expires_at &lt;= CURRENT_TIMESTAMP AND id IN (
+			SELECT id FROM login_sessions WHERE expires_at &lt;= CURRENT_TIMESTAMP ORDER BY expires_at LIMIT 500
+		)
+	</delete>
+</mapper>

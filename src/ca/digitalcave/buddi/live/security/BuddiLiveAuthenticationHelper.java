@@ -1,6 +1,7 @@
 package ca.digitalcave.buddi.live.security;
 
 import java.security.Key;
+import java.security.SecureRandom;
 import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
@@ -14,6 +15,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import javax.mail.internet.AddressException;
 
 import org.apache.commons.lang3.LocaleUtils;
@@ -29,7 +31,6 @@ import org.restlet.data.Status;
 import org.restlet.resource.ResourceException;
 
 import ca.digitalcave.buddi.live.BuddiApplication;
-import ca.digitalcave.buddi.live.db.BuddiSystem;
 import ca.digitalcave.buddi.live.db.Users;
 import ca.digitalcave.buddi.live.db.util.ConstraintsChecker;
 import ca.digitalcave.buddi.live.db.util.DatabaseException;
@@ -37,7 +38,6 @@ import ca.digitalcave.buddi.live.model.User;
 import ca.digitalcave.buddi.live.security.BuddiSessionFilter.LoginProof;
 import ca.digitalcave.buddi.live.util.LocaleUtil;
 import ca.digitalcave.moss.crypto.Crypto;
-import ca.digitalcave.moss.crypto.Crypto.Algorithm;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.crypto.DefaultHash;
 import ca.digitalcave.moss.crypto.Hash;
@@ -52,10 +52,14 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 	private final ConcurrentHashMap<String, AtomicInteger> failedAttempts = new ConcurrentHashMap<>();
 
 	private final BuddiApplication application;
+	private final Key transportKey;
 	
 	public BuddiLiveAuthenticationHelper(BuddiApplication application) {
 		super(new AuthenticationConfiguration());
 		this.application = application;
+		final byte[] bytes = new byte[32];
+		new SecureRandom().nextBytes(bytes);
+		transportKey = new SecretKeySpec(bytes, "AES");
 	}
 	
 	public BuddiApplication getApplication() {
@@ -87,17 +91,18 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 		}
 	}
 
-	String migrateDataKey(User user, String wrapper, SecretKey key) {
+	String migrateDataKey(User user, String wrapper, SecretKey key, String password) {
 		if (!application.writesVersionedDataKeys()) {
 			return wrapper;
 		}
 		try {
-			final String upgraded = DataKeyWrapper.wrap(user.getPlaintextSecret(), key);
+			final String upgraded = DataKeyWrapper.wrap(password, key);
 			try (SqlSession sql = application.getSqlSessionFactory().openSession()) {
 				if (sql.getMapper(Users.class).updateUserKeyState(user.getId(), user.getSecretString(),
 						wrapper, null, upgraded) != 1) {
 					throw new ResourceException(Status.CLIENT_ERROR_CONFLICT, "Account encryption changed. Please retry.");
 				}
+				application.updateSessionDataKeys(sql, user.getId(), upgraded, key);
 				sql.commit();
 			}
 			return upgraded;
@@ -148,11 +153,8 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 			}
 		}
 		failedAttempts.remove(identifier);
-		user.setPlaintextSecret(password);
 		user.setPlaintextIdentifier(challenge.getIdentifier());
-		// Only the login handler can establish the credential proof. It is never serialized into a cookie.
-		Request.getCurrent().getAttributes().put(BuddiSessionFilter.LOGIN_PROOF_ATTRIBUTE,
-				new LoginProof(user.getId(), user.getSecretString()));
+		Request.getCurrent().getAttributes().put(BuddiSessionFilter.LOGIN_USER_ATTRIBUTE, user);
 		return user;
 	}
 
@@ -179,14 +181,14 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 	}
 
 	User authenticateSession(ChallengeResponse challenge, LoginProof proof) {
-		if (proof == null || challenge.getSecret() == null || StringUtils.isBlank(challenge.getIdentifier())) {
+		if (proof == null || proof.credentialHash() == null || StringUtils.isBlank(challenge.getIdentifier())) {
 			return null;
 		}
 		final User user = (User) selectUser(CookieAuthenticator.getAuthenticator(challenge));
-		if (user == null || user.getId() != proof.userId() || !proof.credentials().equals(user.getSecretString())) {
+		if (user == null || user.getId() != proof.userId() || user.getSecretString() == null
+				|| !proof.credentialHash().equals(SessionSealer.hash(user.getSecretString()))) {
 			return null;
 		}
-		user.setPlaintextSecret(new String(challenge.getSecret()));
 		user.setPlaintextIdentifier(challenge.getIdentifier());
 		return user;
 	}
@@ -433,34 +435,9 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 	
 	@Override
 	public Key getKey() {
-		final SqlSession sql = application.getSqlSessionFactory().openSession();
-		try {
-			SecretKey key;
-			try {
-				String keyEncoded = sql.getMapper(BuddiSystem.class).selectCookieEncryptionKey();
-				if (keyEncoded == null){
-					key = new Crypto().setAlgorithm(Algorithm.AES_256).generateSecretKey();
-					keyEncoded = Crypto.encodeSecretKey(key);
-					sql.getMapper(BuddiSystem.class).deleteCookieEncryptionKey();
-					sql.getMapper(BuddiSystem.class).insertCookieEncryptionKey(keyEncoded);
-					sql.commit();
-				}
-				key = Crypto.recoverSecretKey(keyEncoded);
-			}
-			catch (CryptoException e) {
-				key = new Crypto().setAlgorithm(Algorithm.AES_256).generateSecretKey();
-				String keyEncoded = Crypto.encodeSecretKey(key);
-				sql.getMapper(BuddiSystem.class).updateCookieEncryptionKey(keyEncoded);
-				sql.commit();
-			}
-			return key;
-		}
-		catch (CryptoException e){
-			throw new RuntimeException(e);
-		}
-		finally {
-			sql.close();
-		}
+		// Used only for the in-process Moss cookie bridge. The database payload
+		// is separately sealed with the configured durable key.
+		return transportKey;
 	}
 	
 	@Override

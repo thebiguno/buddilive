@@ -353,7 +353,7 @@ public class DataUpdater {
 		return (thereWasAnUpate ? messages : null);
 	}
 	
-	public static void turnOnEncryption(User user, SqlSession sqlSession) throws DatabaseException, CryptoException {
+	public static void turnOnEncryption(User user, SqlSession sqlSession, String password) throws DatabaseException, CryptoException {
 		//To turn on encryption, we must do the following:
 		// a) Generate a new random key for the user
 		// b) Encrypt this key using their password
@@ -369,7 +369,6 @@ public class DataUpdater {
 		final BuddiApplication application = (BuddiApplication) Application.getCurrent();
 		if (user.isEncrypted()) throw new DatabaseException("This account is already encrypted");
 		
-		final String password = user.getPlaintextSecret();
 		final SecretKey key = application.getCrypto().generateSecretKey();
 		final String wrapped = application.wrapDataKey(password, key, null);
 		final int count = sqlSession.getMapper(Users.class).updateUserKeyState(user.getId(),

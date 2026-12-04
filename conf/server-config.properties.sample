@@ -5,6 +5,11 @@ db.user=buddilive
 db.password=password
 db.query=select 1
 
+# Required: use a different key for production and test, and keep it stable across redeploys.
+# Generate the value with: openssl rand -base64 32
+#session.key=
+#session.keyFile=/path/to/buddilive-session.key
+
 #Private servers are for bundled apps, and enable / disable various UI options.  Defaults to true.
 server.private=false
 

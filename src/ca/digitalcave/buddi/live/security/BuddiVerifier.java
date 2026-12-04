@@ -3,7 +3,6 @@ package ca.digitalcave.buddi.live.security;
 import org.restlet.Request;
 import org.restlet.Response;
 import org.restlet.data.ChallengeResponse;
-import org.restlet.data.Method;
 import org.restlet.data.Protocol;
 
 import ca.digitalcave.buddi.live.model.User;
@@ -34,6 +33,7 @@ public class BuddiVerifier extends CookieVerifier {
 			request.getClientInfo().setUser(null);
 			return RESULT_INVALID;
 		}
+		request.getAttributes().put(BuddiSessionFilter.VERIFIED_USER_ATTRIBUTE, user);
 		if (user.isTwoFactorSetup()) {
 			CookieAuthenticator.setTwoFactorSetup(challenge);
 		}
@@ -44,8 +44,7 @@ public class BuddiVerifier extends CookieVerifier {
 			if (CookieAuthenticator.isImpersonating(challenge)) {
 				user.setImpersonatedIdentifier(challenge.getIdentifier());
 			}
-			// Do not migrate in a mutation request that may already hold database locks.
-			user.setDataKeyAccess(account -> session.unlock(account, Method.GET.equals(request.getMethod()), helper));
+			user.setDataKeyAccess(session::unlock);
 			request.getClientInfo().setUser(user);
 			addPrincipals(request, user);
 			return RESULT_VALID;

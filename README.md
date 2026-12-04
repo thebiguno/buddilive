@@ -26,9 +26,29 @@ the setting or set it to `true`. Once a wrapper has been upgraded, older
 Buddi builds cannot open it. Changing a password on the new build preserves
 the new format even with migration disabled.
 
-Browser sessions and their 15-minute idle data-key cache are local to the
-Buddi instance. A restart requires a fresh sign-in. Use sticky routing if
-running multiple instances.
+### Login sessions and redeploys
+
+PostgreSQL stores session token hashes and encrypted session state. Fully
+authenticated sessions, including encrypted accounts, survive a redeploy.
+Existing in-memory sessions from before this change require one fresh sign-in.
+An encrypted account whose 2FA sign-in is still in progress may also need to
+restart sign-in after a deploy. Session storage contains no login password.
+
+Before deploying, generate a 32-byte key with `openssl rand -base64 32` and
+set `session.key` to that Base64 value in the environment's `config.properties`.
+Alternatively, put the value in an external file and set `session.keyFile` to
+its absolute path, or set `BUDDI_SESSION_KEY_FILE`. Use a separate key for
+production and test, and keep each key stable through redeploys. When
+`session.key` is bundled directly, protect the resulting WAR as a secret.
+
+For active users, renewal rotates the browser token and restarts the rolling
+one-hour expiry (or the rolling Remember Me expiry). Routine rotation allows
+the previous token for up to five seconds so concurrent browser requests can
+finish. Logout, password changes, and account deletion invalidate the session
+in PostgreSQL. The configured sealing key protects both session state and the
+data keys needed to reopen encrypted accounts. Keep it separate from database
+backups. Clear the session table if restoring a backup should revoke sessions
+issued before the restore.
 
 ### Login password hashes
 

@@ -12,7 +12,6 @@ import javax.crypto.SecretKey;
 
 import org.apache.commons.lang3.StringUtils;
 
-import ca.digitalcave.buddi.live.security.DataKeyWrapper;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.restlet.model.AuthUser;
 
@@ -20,7 +19,6 @@ public class User extends AuthUser {
 	private static final long serialVersionUID = 1L;
 	
 	private String plaintextIdentifier;	//Not persisted, injected by BuddiVerifier
-	private String plaintextSecret;	//Not persisted, injected by BuddiVerifier
 	private String encryptionKey;
 	private transient SecretKey decryptedSecretKey;
 	private transient DataKeyAccess dataKeyAccess;
@@ -58,12 +56,6 @@ public class User extends AuthUser {
 	public void setPlaintextIdentifier(String plaintextIdentifier) {
 		this.plaintextIdentifier = plaintextIdentifier;
 	}
-	public String getPlaintextSecret() {
-		return plaintextSecret;
-	}
-	public void setPlaintextSecret(String plaintextSecret) {
-		this.plaintextSecret = plaintextSecret;
-	}
 	public String getEncryptionKey() {
 		return encryptionKey;
 	}
@@ -79,9 +71,10 @@ public class User extends AuthUser {
 	}
 	public SecretKey getDecryptedSecretKey() throws CryptoException {
 		if (decryptedSecretKey == null && isEncrypted()) {
-			decryptedSecretKey = dataKeyAccess == null
-					? DataKeyWrapper.unwrap(plaintextSecret, encryptionKey)
-					: dataKeyAccess.unlock(this);
+			if (dataKeyAccess == null) {
+				throw new CryptoException("The request has no session data key");
+			}
+			decryptedSecretKey = dataKeyAccess.unlock(this);
 		}
 		return decryptedSecretKey;
 	}

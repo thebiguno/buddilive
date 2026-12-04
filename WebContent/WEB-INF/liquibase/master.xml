@@ -296,4 +296,22 @@
 		<sql>CREATE SEQUENCE IF NOT EXISTS scheduledsplits_id_seq</sql>
 		<sql>SELECT setval('scheduledsplits_id_seq', COALESCE((SELECT MAX(id) FROM scheduledsplits), 0) + 1, false)</sql>
 	</changeSet>
+	<changeSet id="persist login sessions" author="wyatt">
+		<createTable tableName="login_sessions">
+			<column name="id" type="varchar(36)"><constraints primaryKey="true" nullable="false"/></column>
+			<column name="user_id" type="int"><constraints nullable="false"/></column>
+			<column name="token_hash" type="varchar(64)"><constraints nullable="false" unique="true"/></column>
+			<column name="previous_hash" type="varchar(64)"/>
+			<column name="previous_until" type="timestamptz"/>
+			<column name="auth_state" type="text"><constraints nullable="false"/></column>
+			<column name="data_key" type="text"/>
+			<column name="created_at" type="timestamptz" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+			<column name="renew_after" type="timestamptz"><constraints nullable="false"/></column>
+			<column name="expires_at" type="timestamptz"><constraints nullable="false"/></column>
+		</createTable>
+		<addForeignKeyConstraint constraintName="fk_login_sessions_users" baseTableName="login_sessions" baseColumnNames="user_id" referencedTableName="users" referencedColumnNames="id" onDelete="CASCADE"/>
+		<createIndex tableName="login_sessions" indexName="ix_login_sessions_user"><column name="user_id"/></createIndex>
+		<createIndex tableName="login_sessions" indexName="ix_login_sessions_previous"><column name="previous_hash"/></createIndex>
+		<createIndex tableName="login_sessions" indexName="ix_login_sessions_expiry"><column name="expires_at"/></createIndex>
+	</changeSet>
 </databaseChangeLog>

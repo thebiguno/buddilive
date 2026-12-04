@@ -19,6 +19,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.mail.EmailException;
 import org.apache.commons.mail.HtmlEmail;
 import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
@@ -176,6 +177,8 @@ public class BuddiApplication extends Application{
 
 		Migration.migrate(sqlSessionFactory, getContext());
 
+		authenticationHelper = new BuddiLiveAuthenticationHelper(this);
+		sessions = new BuddiSessionFilter(getContext(), authenticationHelper);
 		super.start();
 	}
 
@@ -195,8 +198,6 @@ public class BuddiApplication extends Application{
 		getMetadataService().setEnabled(true);
 		getTunnelService().setEnabled(true);
 		getTunnelService().setExtensionsTunnel(true);
-
-		authenticationHelper = new BuddiLiveAuthenticationHelper(this);
 
 		authenticationHelper.getConfig().showCookieWarning = true;
 		authenticationHelper.getConfig().showForgotUsername = false;
@@ -395,7 +396,6 @@ public class BuddiApplication extends Application{
 				}
 			}
 		};
-		sessions = new BuddiSessionFilter(getContext(), authenticationHelper.getCookieName());
 		sessions.setNext(encoder);
 		privacyLogFilter.setNext(sessions);
 
@@ -475,8 +475,8 @@ public class BuddiApplication extends Application{
 		return legacyCrypto.encrypt(password, Crypto.encodeSecretKey(key));
 	}
 
-	public void invalidateDataKeys(int userId) {
-		sessions.invalidateKeys(userId);
+	public void updateSessionDataKeys(SqlSession sql, int userId, String wrapper, SecretKey key) throws CryptoException {
+		sessions.updateDataKeys(sql, userId, wrapper, key);
 	}
 
 	public void revokeSessions(int userId) {

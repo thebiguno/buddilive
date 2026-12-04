@@ -68,7 +68,6 @@ public class UserPreferencesResource extends ServerResource {
 		try {
 			final JSONObject json = new JSONObject(entity.getText());
 			final String action = json.optString("action");
-			boolean invalidateKeys = false;
 			boolean revokeSessions = false;
 			
 			if ("update".equals(action)){
@@ -87,9 +86,9 @@ public class UserPreferencesResource extends ServerResource {
 						DataUpdater.turnOffEncryption(user, sqlSession);
 					}
 					else {
-						DataUpdater.turnOnEncryption(user, sqlSession);
+						DataUpdater.turnOnEncryption(user, sqlSession, encryptPassword);
 					}
-					invalidateKeys = true;
+					application.updateSessionDataKeys(sqlSession, user.getId(), user.getEncryptionKey(), user.getDecryptedSecretKey());
 				}
 
 				//Disabling two factor requires password confirmation.
@@ -144,9 +143,6 @@ public class UserPreferencesResource extends ServerResource {
 			sqlSession.commit();
 			if (revokeSessions) {
 				application.revokeSessions(user.getId());
-			}
-			else if (invalidateKeys) {
-				application.invalidateDataKeys(user.getId());
 			}
 			final JSONObject result = new JSONObject();
 			result.put("success", true);

@@ -12,8 +12,9 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
@@ -132,6 +133,18 @@ export function resolveClasspath() {
 
 // ---------------------------------------------------------------- server
 
+let sessionKeyFile;
+
+function testSessionKeyFile() {
+    if (!sessionKeyFile) {
+        const dir = mkdtempSync(path.join(tmpdir(), 'buddilive-test-session-'));
+        sessionKeyFile = path.join(dir, 'key');
+        writeFileSync(sessionKeyFile, randomBytes(32).toString('base64'), { mode: 0o600 });
+        process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+    }
+    return sessionKeyFile;
+}
+
 export function getFreePort() {
     return new Promise((resolve, reject) => {
         const server = net.createServer();
@@ -144,8 +157,8 @@ export function getFreePort() {
     });
 }
 
-export async function startServer() {
-    const port = await getFreePort();
+export async function startServer(port) {
+    port ??= await getFreePort();
     const classpath = resolveClasspath();
     const logPath = path.join(repoRoot, 'build', 'test-server.log');
     const log = createWriteStream(logPath);
@@ -153,7 +166,10 @@ export async function startServer() {
         `-Dbuddilive.port=${port}`,
         '-cp', classpath,
         'ca.digitalcave.buddi.live.BuddiLiveStandalone',
-    ], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+    ], {
+        cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, BUDDI_SESSION_KEY_FILE: testSessionKeyFile() },
+    });
     proc.stdout.pipe(log);
     proc.stderr.pipe(log);
 

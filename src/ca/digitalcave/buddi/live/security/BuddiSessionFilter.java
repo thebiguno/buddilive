@@ -1,61 +1,90 @@
 package ca.digitalcave.buddi.live.security;
 
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 import javax.crypto.SecretKey;
 
+import org.apache.ibatis.session.SqlSession;
 import org.restlet.Context;
 import org.restlet.Request;
 import org.restlet.Response;
 import org.restlet.data.Cookie;
 import org.restlet.data.CookieSetting;
+import org.restlet.data.Form;
 import org.restlet.data.Method;
+import org.restlet.data.Status;
+import org.restlet.ext.json.JsonRepresentation;
 import org.restlet.routing.Filter;
 
+import ca.digitalcave.buddi.live.db.LoginSession;
+import ca.digitalcave.buddi.live.db.LoginSessions;
 import ca.digitalcave.buddi.live.model.User;
+import ca.digitalcave.moss.crypto.Crypto;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
+import ca.digitalcave.moss.restlet.CookieAuthenticator;
 
-/** Keeps Moss's authentication state on the server and exposes an opaque browser session ID. */
 public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 	static final String SESSION_ATTRIBUTE = BuddiSessionFilter.class.getName();
-	static final String LOGIN_PROOF_ATTRIBUTE = SESSION_ATTRIBUTE + ".loginProof";
-	private static final int MAX_SESSIONS = 4096;
-	private static final long KEY_IDLE_NANOS = Duration.ofMinutes(15).toNanos();
+	static final String LOGIN_USER_ATTRIBUTE = SESSION_ATTRIBUTE + ".login";
+	static final String VERIFIED_USER_ATTRIBUTE = SESSION_ATTRIBUTE + ".verified";
+	private static final String CREDENTIAL = "buddiCredential";
+	private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
+	private static final int MAX_PENDING = 1024;
+	private static final long PENDING_MILLIS = Duration.ofMinutes(10).toMillis();
 
+	private final BuddiLiveAuthenticationHelper helper;
+	private final SessionSealer sealer;
 	private final String cookieName;
-	private final Map<String, Session> sessions = new LinkedHashMap<>(16, 0.75f, true);
+	// An encrypted account still needs the submitted password until 2FA completes.
+	// Pending passwords never survive a restart or enter PostgreSQL.
+	private final Map<String, PendingPassword> pending = new ConcurrentHashMap<>();
 	private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(
 			Thread.ofPlatform().daemon().name("buddi-session-cleaner").factory());
 
-	public BuddiSessionFilter(Context context, String cookieName) {
+	public BuddiSessionFilter(Context context, BuddiLiveAuthenticationHelper helper) throws IOException {
 		super(context);
-		this.cookieName = cookieName;
-		cleaner.scheduleAtFixedRate(this::expire, 5, 5, TimeUnit.SECONDS);
+		this.helper = helper;
+		this.cookieName = helper.getCookieName();
+		sealer = new SessionSealer(helper.getApplication().getConfigProperties());
+		cleaner.scheduleWithFixedDelay(this::expire, 1, 1, TimeUnit.MINUTES);
 	}
 
 	@Override
 	protected int beforeHandle(Request request, Response response) {
 		final Cookie cookie = request.getCookies().getFirst(cookieName);
-		if (cookie != null) {
-			final Session session;
-			synchronized (sessions) {
-				session = sessions.get(cookie.getValue());
+		if (cookie == null) {
+			return CONTINUE;
+		}
+		request.getCookies().removeAll(cookieName);
+		if (cookie.getValue() == null || !TOKEN.matcher(cookie.getValue()).matches()) {
+			return CONTINUE;
+		}
+		try (SqlSession sql = helper.getApplication().getSqlSessionFactory().openSession(true)) {
+			final LoginSession row = sql.getMapper(LoginSessions.class).find(SessionSealer.hash(cookie.getValue()));
+			if (row != null) {
+				final Form auth = new Form(sealer.open(authContext(row.id(), row.userId(), row.tokenHash()), row.authState()));
+				final String credential = auth.getFirstValue(CREDENTIAL);
+				auth.removeAll(CREDENTIAL);
+				final PendingPassword password = row.currentToken() ? pending.get(row.id()) : null;
+				if (password != null && password.expiresAt() > System.currentTimeMillis()) {
+					auth.set(CookieAuthenticator.FIELD_PASSWORD, password.value());
+				}
+				cookie.setValue(helper.getCrypto().encrypt(helper.getKey(), auth.getQueryString()));
+				request.getCookies().add(cookie);
+				request.getAttributes().put(SESSION_ATTRIBUTE, new Session(row, credential, sealer));
 			}
-			if (session == null || session.expired(System.currentTimeMillis())) {
-				request.getCookies().removeAll(cookieName);
-			}
-			else {
-				request.getAttributes().put(SESSION_ATTRIBUTE, session);
-				cookie.setValue(session.authenticationCookie);
-			}
+		}
+		catch (GeneralSecurityException | CryptoException e) {
+			getLogger().warning("Could not open the stored login session");
 		}
 		return CONTINUE;
 	}
@@ -63,186 +92,191 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 	@Override
 	protected void afterHandle(Request request, Response response) {
 		final Session previous = (Session) request.getAttributes().remove(SESSION_ATTRIBUTE);
-		final LoginProof login = (LoginProof) request.getAttributes().remove(LOGIN_PROOF_ATTRIBUTE);
-		if (previous != null) {
-			request.getCookies().removeAll(cookieName);
+		final User login = (User) request.getAttributes().remove(LOGIN_USER_ATTRIBUTE);
+		final User verified = (User) request.getAttributes().remove(VERIFIED_USER_ATTRIBUTE);
+		request.getCookies().removeAll(cookieName);
+
+		if (login == null && previous != null && previous.row.currentToken() && previous.row.renewalDue()
+				&& verified != null && response.getStatus().isSuccess()
+				&& response.getCookieSettings().getFirst(cookieName) == null) {
+			CookieAuthenticator.setEncryptedCookieFromChallengeResponse(request, response, helper);
 		}
 		final CookieSetting cookie = response.getCookieSettings().getFirst(cookieName);
 		if (cookie == null) {
 			return;
 		}
-		final String path = request.getOriginalRef().getPath().replaceFirst("\\.[^/]+$", "");
-		final boolean rotate = login != null || (Method.POST.equals(request.getMethod())
-				&& (path.endsWith("/authentication/totpToken") || path.endsWith("/authentication/totpSetup")));
-		synchronized (sessions) {
-			final LoginProof proof = login != null ? login : previous == null ? null : previous.loginProof();
-			if (previous != null && (rotate || cookie.getMaxAge() == 0)) {
-				sessions.remove(previous.id);
-				previous.revoked = true;
-				previous.key = null;
-			}
+		// Moss issues an internal cookie. Remove it before processing so an error
+		// cannot send the embedded credentials to the browser.
+		response.getCookieSettings().removeAll(cookieName);
+		try (SqlSession sql = helper.getApplication().getSqlSessionFactory().openSession()) {
+			final LoginSessions sessions = sql.getMapper(LoginSessions.class);
 			if (cookie.getMaxAge() == 0 || cookie.getValue() == null || cookie.getValue().isEmpty()) {
+				if (previous != null) {
+					sessions.delete(previous.row.id());
+					pending.remove(previous.row.id());
+					sql.commit();
+				}
+				response.getCookieSettings().add(cookie);
 				return;
 			}
-			if (proof == null) {
-				cookie.setValue("");
-				cookie.setMaxAge(0);
+			if (login == null && (previous == null || !previous.row.currentToken() || verified == null)) {
 				return;
 			}
-			final Session session = previous == null || rotate ? new Session(proof) : previous;
-			session.authenticationCookie = cookie.getValue();
-			session.expiresAt = Math.min(session.absoluteExpiry,
-					System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(cookie.getMaxAge()));
-			sessions.put(session.id, session);
-			if (sessions.size() > MAX_SESSIONS) {
-				final var entries = sessions.values().iterator();
-				final Session oldest = entries.next();
-				oldest.revoked = true;
-				oldest.key = null;
-				entries.remove();
+
+			final User user = login != null ? login : verified;
+			final Form auth = new Form(Crypto.decrypt(helper.getKey(), cookie.getValue()));
+			final String password = auth.getFirstValue(CookieAuthenticator.FIELD_PASSWORD);
+			auth.removeAll(CookieAuthenticator.FIELD_PASSWORD);
+			auth.set(CREDENTIAL, SessionSealer.hash(user.getSecretString()));
+			final String path = request.getOriginalRef().getPath().replaceFirst("\\.[^/]+$", "");
+			final boolean secondFactorPost = Method.POST.equals(request.getMethod())
+					&& (path.endsWith("/authentication/totpToken") || path.endsWith("/authentication/totpSetup"));
+			final boolean complete = !user.isTwoFactorRequired()
+					|| (Boolean.parseBoolean(auth.getFirstValue(CookieAuthenticator.FIELD_TWO_FACTOR_VALIDATED))
+						&& hasValidatedIdentifier(auth));
+
+			if (login == null && !secondFactorPost && !previous.row.renewalDue()) {
+				// Moss also emits cookies for internal changes such as TOTP setup.
+				// Keep the browser token and DB expiry stable until actual renewal.
+				sessions.updateAuth(previous.row.id(), previous.row.tokenHash(),
+						sealer.seal(authContext(previous.row.id(), user.getId(), previous.row.tokenHash()), auth.getQueryString()));
+				sql.commit();
+				return;
 			}
-			cookie.setValue(session.id);
+
+			final String id = login == null ? previous.row.id() : UUID.randomUUID().toString();
+			String sealedKey = null;
+			if (complete && user.isEncrypted() && (login != null || previous.row.dataKey() == null)) {
+				if (password == null) {
+					sessions.delete(id);
+					sql.commit();
+					response.setStatus(Status.CLIENT_ERROR_UNAUTHORIZED);
+					response.setEntity(new JsonRepresentation(Map.of("success", false, "msg", "Please sign in again to unlock your encrypted data.")));
+					return;
+				}
+				final String wrapper = user.getEncryptionKey();
+				final SecretKey dataKey = DataKeyWrapper.unwrap(password, wrapper);
+				final String currentWrapper = DataKeyWrapper.isLegacy(wrapper)
+						? helper.migrateDataKey(user, wrapper, dataKey, password) : wrapper;
+				sealedKey = sealDataKey(user.getId(), currentWrapper, dataKey);
+			}
+			final String token = SessionSealer.newToken();
+			final String hash = SessionSealer.hash(token);
+			final String state = sealer.seal(authContext(id, user.getId(), hash), auth.getQueryString());
+			final int written;
+			if (login != null) {
+				if (previous != null) {
+					sessions.delete(previous.row.id());
+					pending.remove(previous.row.id());
+				}
+				written = sessions.insert(id, user.getId(), hash, state, sealedKey, cookie.getMaxAge());
+			}
+			else {
+				written = sessions.rotate(id, previous.row.tokenHash(), hash, state, sealedKey,
+						cookie.getMaxAge(), !secondFactorPost);
+			}
+			sql.commit();
+			if (written == 1) {
+				if (login != null && !complete && user.isEncrypted() && password != null && pending.size() < MAX_PENDING) {
+					pending.put(id, new PendingPassword(user.getId(), password, System.currentTimeMillis() + PENDING_MILLIS));
+				}
+				else if (complete) {
+					pending.remove(id);
+				}
+				cookie.setValue(token);
+				response.getCookieSettings().add(cookie);
+			}
+		}
+		catch (GeneralSecurityException | CryptoException e) {
+			getLogger().warning("Could not save the login session");
+			response.setStatus(Status.SERVER_ERROR_INTERNAL);
+			response.setEntity(new JsonRepresentation(Map.of("success", false, "msg", "Could not save the login session.")));
 		}
 	}
 
-	public void invalidateKeys(int userId) {
-		synchronized (sessions) {
-			for (Session session : sessions.values()) {
-				if (session.proof.userId() == userId) {
-					session.keyGeneration.incrementAndGet();
-					session.key = null;
-				}
-			}
+	private static String authContext(String id, int userId, String hash) {
+		return "auth:" + id + ":" + userId + ":" + hash;
+	}
+
+	private static String dataContext(int userId, String wrapper) {
+		return "key:" + userId + ":" + SessionSealer.hash(wrapper);
+	}
+
+	private String sealDataKey(int userId, String wrapper, SecretKey key) throws GeneralSecurityException {
+		return sealer.seal(dataContext(userId, wrapper), Crypto.encodeSecretKey(key));
+	}
+
+	public void updateDataKeys(SqlSession sql, int userId, String wrapper, SecretKey key) throws CryptoException {
+		try {
+			sql.getMapper(LoginSessions.class).updateDataKey(userId, key == null ? null : sealDataKey(userId, wrapper, key));
+		}
+		catch (GeneralSecurityException e) {
+			throw new CryptoException("Could not seal the session data key", e);
 		}
 	}
 
 	public void revokeUser(int userId) {
-		synchronized (sessions) {
-			sessions.values().removeIf(session -> {
-				if (session.proof.userId() != userId) {
-					return false;
-				}
-				session.revoked = true;
-				session.key = null;
-				return true;
-			});
+		try (SqlSession sql = helper.getApplication().getSqlSessionFactory().openSession()) {
+			sql.getMapper(LoginSessions.class).deleteForUser(userId);
+			sql.commit();
 		}
+		pending.values().removeIf(password -> password.userId() == userId);
 	}
 
 	private void expire() {
 		final long now = System.currentTimeMillis();
-		final long tick = System.nanoTime();
-		synchronized (sessions) {
-			final var entries = sessions.values().iterator();
-			while (entries.hasNext()) {
-				final Session session = entries.next();
-				if (session.expired(now)) {
-					session.revoked = true;
-					session.key = null;
-					entries.remove();
-				}
-				else {
-					final CachedKey key = session.key;
-					if (key != null && key.idle(tick)) {
-						session.key = null;
-					}
-				}
-			}
+		pending.values().removeIf(password -> password.expiresAt() <= now);
+		try (SqlSession sql = helper.getApplication().getSqlSessionFactory().openSession()) {
+			sql.getMapper(LoginSessions.class).deleteExpired();
+			sql.commit();
+		}
+		catch (RuntimeException e) {
+			getLogger().warning("Could not clean up expired login sessions");
 		}
 	}
 
 	@Override
 	public void close() {
 		cleaner.shutdownNow();
-		synchronized (sessions) {
-			for (Session session : sessions.values()) {
-				session.revoked = true;
-				session.key = null;
-			}
-			sessions.clear();
-		}
+		pending.clear();
 	}
 
-	record LoginProof(int userId, String credentials) {
+	private record PendingPassword(int userId, String value, long expiresAt) {
+	}
+
+	record LoginProof(int userId, String credentialHash) {
 	}
 
 	static final class Session {
-		private final String id = UUID.randomUUID().toString();
-		private final long absoluteExpiry = System.currentTimeMillis() + Duration.ofDays(30).toMillis();
-		private volatile String authenticationCookie;
-		private volatile long expiresAt;
-		private volatile boolean revoked;
+		private final LoginSession row;
 		private final LoginProof proof;
-		private volatile CachedKey key;
-		private final AtomicLong keyGeneration = new AtomicLong();
+		private final SessionSealer sealer;
 
-		private boolean expired(long now) {
-			return revoked || expiresAt <= now;
-		}
-
-		private Session(LoginProof proof) {
-			this.proof = proof;
+		private Session(LoginSession row, String credential, SessionSealer sealer) {
+			this.row = row;
+			proof = new LoginProof(row.userId(), credential);
+			this.sealer = sealer;
 		}
 
 		LoginProof loginProof() {
-			return expired(System.currentTimeMillis()) ? null : proof;
+			return proof;
 		}
 
-		synchronized SecretKey unlock(User user, boolean migrate, BuddiLiveAuthenticationHelper helper) throws CryptoException {
-			if (expired(System.currentTimeMillis())) {
-				throw new CryptoException("The session expired while opening the data key");
+		SecretKey unlock(User user) throws CryptoException {
+			if (row.dataKey() == null) {
+				throw new CryptoException("Sign in again to unlock encrypted data");
 			}
-			final String wrapped = user.getEncryptionKey();
-			final String credentials = user.getSecretString();
-			final long generation = keyGeneration.get();
-			final CachedKey cached = key;
-			if (cached != null && proof.userId() == user.getId() && cached.matches(wrapped, credentials)
-					&& !cached.idle(System.nanoTime()) && !(migrate && cached.shouldRetryMigration())) {
-				cached.lastUse = System.nanoTime();
-				return cached.key;
+			try {
+				return Crypto.recoverSecretKey(sealer.open(dataContext(user.getId(), user.getEncryptionKey()), row.dataKey()));
 			}
-			final SecretKey dataKey = DataKeyWrapper.unwrap(user.getPlaintextSecret(), wrapped);
-			final String currentWrapper;
-			if (migrate && DataKeyWrapper.isLegacy(wrapped)) {
-				currentWrapper = helper.migrateDataKey(user, wrapped, dataKey);
+			catch (GeneralSecurityException e) {
+				throw new CryptoException("Could not open the session data key", e);
 			}
-			else {
-				currentWrapper = wrapped;
-			}
-			if (!revoked && generation == keyGeneration.get()) {
-				key = new CachedKey(wrapped, currentWrapper, credentials, dataKey, migrate);
-			}
-			return dataKey;
 		}
 	}
 
-	private static final class CachedKey {
-		private final String originalWrapper;
-		private final String wrapper;
-		private final String credentials;
-		private final SecretKey key;
-		private final long opened = System.nanoTime();
-		private final boolean attemptedMigration;
-		private volatile long lastUse = opened;
-
-		private CachedKey(String originalWrapper, String wrapper, String credentials, SecretKey key, boolean attemptedMigration) {
-			this.originalWrapper = originalWrapper;
-			this.wrapper = wrapper;
-			this.credentials = credentials;
-			this.key = key;
-			this.attemptedMigration = attemptedMigration;
-		}
-
-		private boolean matches(String wrapped, String hash) {
-			return (wrapper.equals(wrapped) || originalWrapper.equals(wrapped)) && Objects.equals(credentials, hash);
-		}
-
-		private boolean shouldRetryMigration() {
-			return DataKeyWrapper.isLegacy(wrapper) && (!attemptedMigration || System.nanoTime() - opened >= KEY_IDLE_NANOS);
-		}
-
-		private boolean idle(long now) {
-			return now - lastUse >= KEY_IDLE_NANOS;
-		}
+	private static boolean hasValidatedIdentifier(Form auth) {
+		final String identifier = auth.getFirstValue(CookieAuthenticator.FIELD_IDENTIFIER);
+		return identifier != null && identifier.equals(auth.getFirstValue(CookieAuthenticator.FIELD_TWO_FACTOR_VALIDATED_IDENTIFIER));
 	}
 }
