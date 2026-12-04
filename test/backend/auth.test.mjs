@@ -366,4 +366,19 @@ describe('authentication', () => {
         }
         assert.match(psqlQuery(selectKey).trim(), /^buddi-key-v2:600000:/);
     });
+
+    it('queues concurrent logins instead of rejecting them with 503', async () => {
+        const u = await newUser(ctx, ctx.baseUrl);
+        // 600k-iteration PBKDF2 verifications only allow 4 concurrent derivations;
+        // a burst of correct-password logins must wait for a permit, not fail.
+        const attempts = await Promise.all(
+            Array.from({ length: 16 }, () => login(u.baseUrl, u.email, u.password)));
+        const rejected = attempts.filter((r) => r.status === 503);
+        assert.equal(rejected.length, 0,
+            `concurrent logins were rejected with 503: ${rejected.length}/${attempts.length}`);
+        for (const res of attempts) {
+            assert.equal(res.status, 200, `login failed: HTTP ${res.status}`);
+            assert.equal(res.body.success, true, `login returned ${JSON.stringify(res.body)}`);
+        }
+    });
 });
