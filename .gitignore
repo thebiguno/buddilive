@@ -1,7 +1,6 @@
 .DS_Store
 /build/
 /db/
-/derby.log
 /conf/server-config.properties
 /conf/test-config.properties
 /WebContent/WEB-INF/classes/config.properties

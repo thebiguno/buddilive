@@ -4,9 +4,6 @@
 	<classpathentry kind="con" path="org.eclipse.jst.j2ee.internal.web.container"/>
 	<classpathentry kind="con" path="org.eclipse.jst.j2ee.internal.module.container"/>
 	<classpathentry kind="lib" path="WebContent/WEB-INF/classes"/>
-	<classpathentry kind="lib" path="lib/derby-10.17.1.0.jar"/>
-	<classpathentry kind="lib" path="lib/derbyshared-10.17.1.0.jar"/>
-	<classpathentry kind="lib" path="lib/derbytools-10.17.1.0.jar"/>
 	<classpathentry kind="lib" path="lib/jakarta.servlet-api-6.0.0.jar"/>
 	<classpathentry kind="lib" path="lib/jetty-ee-webapp-12.1.15.jar"/>
 	<classpathentry kind="lib" path="lib/jetty-ee10-servlet-12.1.15.jar"/>

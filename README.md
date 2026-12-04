@@ -11,8 +11,7 @@ ant run
 
 The local server uses `WebContent/WEB-INF/classes/config.properties` and listens at
 http://localhost:8686/buddilive/. Configure the local database there before running.
-See `doc/README PostgreSQL.txt` for PostgreSQL setup or `doc/README Standalone.txt`
-for Derby. Local configuration files are ignored by Git.
+See `doc/README PostgreSQL.txt` for PostgreSQL setup. Local configuration files are ignored by Git.
 
 In Eclipse, select JDK 21 or newer, refresh the project after pulling library
 changes, then use **Project → Clean** before launching `BuddiLiveStandalone`.
@@ -57,23 +56,6 @@ to avoid the deprecated request API in 1.x. Jackson uses the current 2.x line.
 TOTP remains at its latest release, 1.7.1. Moss Common and Crypto remain private
 JARs. Moss Restlet is a compiled JAR checked in at `WebContent/WEB-INF/lib/`.
 The Tomcat migration tool remains at its current release, 1.0.13.
-
-## Startup smoke test
-
-After `ant jar`, run `python3 tools/smoke-test.py`. It starts Jetty against a
-temporary web root and Derby database, checks the rendered home page and JSON
-error handling, then restarts to check that migrations are not reapplied.
-It does not use your configured database. Set `JAVA_HOME` as above.
-The local test keeps application classes outside the web root to reproduce
-Eclipse's launch layout and verifies that Moss classes load from the bundled
-JAR. The WAR test puts only the launcher and container
-libraries on the parent classpath, so application classes load from the WAR.
-
-After building WARs, test the converted deployment libraries as well:
-
-```sh
-python3 tools/smoke-test.py --war build/dist/buddilive.war
-```
 
 The frontend dependencies and npm lockfile were also refreshed, including React
 19.3.1 and Vite 8.3.8. Vite uses its supported Rolldown configuration and automatic

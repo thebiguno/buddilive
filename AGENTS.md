@@ -52,7 +52,7 @@ java -cp "build/classes:src:WebContent/WEB-INF/classes:lib/*:WebContent/WEB-INF/
 The classpath mirrors the Eclipse launch: this project's compiled output
 (`build/classes`), the bundled Moss Restlet JAR (`WebContent/WEB-INF/lib`),
 `WebContent/WEB-INF/classes` (translation resources), the `/lib` jars (Jetty,
-Jakarta servlet API, Derby — local Eclipse-only libraries, not packaged in the
+Jakarta servlet API — local Eclipse-only libraries, not packaged in the
 Tomcat WARs) and the web app's own `WebContent/WEB-INF/lib`. The `src` entry is
 required so the MyBatis mapper XML files under `src/ca/digitalcave/buddi/live/db/`
 are on the classpath.

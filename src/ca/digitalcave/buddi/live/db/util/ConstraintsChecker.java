@@ -27,7 +27,7 @@ import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 public class ConstraintsChecker {
 
 	public static void checkInsertCategory(Category category, User user, SqlSession sqlSession) throws DatabaseException, CryptoException {
-		//Perform some checks that we cannot do via Derby DB constraints
+		//Perform some checks that we cannot do via database constraints
 		if (category.getParent() != null){
 			final Source parent = sqlSession.getMapper(Sources.class).selectSource(user, category.getParent());
 			if (parent.isAccount()){
