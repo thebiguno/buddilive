@@ -19,6 +19,8 @@ public interface Users {
 	public int updateUserKeyState(@Param("userId") int userId,
 			@Param("expectedCredentials") String expectedCredentials, @Param("expectedWrapper") String expectedWrapper,
 			@Param("newCredentials") String newCredentials, @Param("newWrapper") String newWrapper);
+	public int upgradeCredentials(@Param("userId") int userId, @Param("expected") String expected,
+			@Param("upgraded") String upgraded);
 	public int updateUserEncryptionVersion(@Param("user") User user, @Param("encryptionVersion") int encryptionVersion);
 	public int updateUserPremium(@Param("user") User user, @Param("premium") String premium);
 	public int updateUserTotpSecret(@Param("user") User user, @Param("totpSecret") String totpSecret);

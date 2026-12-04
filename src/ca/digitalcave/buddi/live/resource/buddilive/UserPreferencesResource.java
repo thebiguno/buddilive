@@ -27,7 +27,7 @@ import ca.digitalcave.buddi.live.db.util.DatabaseException;
 import ca.digitalcave.buddi.live.model.User;
 import ca.digitalcave.buddi.live.util.LocaleUtil;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
-import ca.digitalcave.moss.crypto.DefaultHash;
+import ca.digitalcave.buddi.live.security.PasswordHash;
 import ca.digitalcave.moss.restlet.CookieAuthenticator;
 
 public class UserPreferencesResource extends ServerResource {
@@ -78,7 +78,7 @@ public class UserPreferencesResource extends ServerResource {
 				if (encrypt != user.isEncrypted()){
 					//First check that the password is correct
 					final String encryptPassword = json.getString("encryptPassword");
-					if (!DefaultHash.verify(new String(user.getSecret()), encryptPassword)) {
+					if (!PasswordHash.verify(user.getSecretString(), encryptPassword)) {
 						final String translationKey = user.isEncrypted() ? "INCORRECT_PASSWORD_DISABLE_ENCRYPTION" : "INCORRECT_PASSWORD_ENABLE_ENCRYPTION";
 						throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation(getRequest()).getString(translationKey));
 					}
@@ -95,7 +95,7 @@ public class UserPreferencesResource extends ServerResource {
 				//Disabling two factor requires password confirmation.
 				if (user.isTwoFactorRequired() && !useTwoFactor){
 					final String disableTwoFactorPassword = json.optString("disableTwoFactorPassword", null);
-					if (StringUtils.isBlank(disableTwoFactorPassword) || !DefaultHash.verify(new String(user.getSecret()), disableTwoFactorPassword)) throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation(getRequest()).getString("INCORRECT_PASSWORD_DISABLE_TWO_FACTOR"));
+					if (StringUtils.isBlank(disableTwoFactorPassword) || !PasswordHash.verify(user.getSecretString(), disableTwoFactorPassword)) throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation(getRequest()).getString("INCORRECT_PASSWORD_DISABLE_TWO_FACTOR"));
 				}
 
 				user.setEmail(json.optBoolean("storeEmail", false) ? user.getPlaintextIdentifier() : null);

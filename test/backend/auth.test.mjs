@@ -5,7 +5,7 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
 import {
     authedFetch,
     checkPostgres,
@@ -28,6 +28,30 @@ import {
 } from './helpers.mjs';
 
 const ctx = { name: 'auth', server: null, baseUrl: null, users: [] };
+
+function readCredentials(u) {
+    return psqlQuery(`SELECT credentials FROM users WHERE id = ${u.user.id};`).trim();
+}
+
+function legacyCredentials(password, algorithm, rounds) {
+    const salt = randomBytes(16);
+    const hash = (prefix) => createHash(algorithm).update(prefix).update(password).update(salt).digest();
+    let digest = hash(Buffer.alloc(0));
+    for (let round = 0; round < rounds; round++) {
+        digest = hash(digest);
+    }
+    const name = algorithm === 'sha512' ? 'SHA-512' : 'SHA-256';
+    return [name, rounds.toString(16), salt.toString('base64'), digest.toString('base64')].join(':');
+}
+
+function assertModernCredentials(encoded, password) {
+    assert.match(encoded, /^buddi-password-v1:600000:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/);
+    const [, rounds, salt, digest] = encoded.split(':');
+    const actual = Buffer.from(digest, 'base64');
+    assert.equal(actual.length, 32);
+    const derived = pbkdf2Sync(password, Buffer.from(salt, 'base64'), Number(rounds), 32, 'sha256');
+    assert.deepEqual(actual, derived);
+}
 
 before(async () => {
     checkPostgres();
@@ -68,10 +92,76 @@ async function registerOnly() {
 describe('authentication', () => {
     it('registers, activates, and logs in a new user', async () => {
         const u = await newUser(ctx);
+        assertModernCredentials(readCredentials(u), u.password);
         const identifier = psqlQuery(`SELECT identifier FROM users WHERE id = ${u.user.id};`).trim();
         assert.equal(identifier, identifierHash(u.email));
         const count = Number(psqlQuery(`SELECT count(*) FROM users WHERE id = ${u.user.id};`).trim());
         assert.equal(count, 1);
+    });
+
+    for (const [algorithm, rounds] of [['sha512', 20000], ['sha256', 1]]) {
+        it(`upgrades legacy ${algorithm} credentials only after a successful password login`, async () => {
+            const u = await newUser(ctx);
+            const legacy = legacyCredentials(u.password, algorithm, rounds);
+            psqlQuery(`UPDATE users SET credentials = '${legacy}' WHERE id = ${u.user.id};`);
+
+            const wrong = await login(u.baseUrl, u.email, `${u.password}-wrong`);
+            assert.equal(wrong.status, 400);
+            assert.equal(readCredentials(u), legacy);
+            const accepted = await login(u.baseUrl, u.email, u.password);
+            assert.equal(accepted.status, 200);
+            assert.equal(accepted.body.success, true);
+            u.cookie = accepted.cookie;
+            const upgraded = readCredentials(u);
+            assertModernCredentials(upgraded, u.password);
+            const account = await insertAccount(u);
+            assert.ok(account.id);
+            assert.equal(readCredentials(u), upgraded);
+        });
+    }
+
+    it('rejects a session when its credential revision changes even if the password is the same', async () => {
+        const u = await newUser(ctx);
+        const url = `${u.baseUrl}data/accounts.json`;
+        assert.equal((await authedFetch(url, u.cookie)).status, 200);
+
+        const previous = u.cookie;
+        const oldCredentials = readCredentials(u);
+        let replacement;
+        if (oldCredentials.startsWith('buddi-password-v1:')) {
+            const salt = randomBytes(32);
+            const digest = pbkdf2Sync(u.password, salt, 600000, 32, 'sha256');
+            replacement = ['buddi-password-v1', '600000', salt.toString('base64'), digest.toString('base64')].join(':');
+        }
+        else {
+            replacement = legacyCredentials(u.password, 'sha512', 20000);
+        }
+        psqlQuery(`UPDATE users SET credentials = '${replacement}' WHERE id = ${u.user.id};`);
+        assert.equal((await authedFetch(url, previous)).status, 401);
+
+        const fresh = await login(u.baseUrl, u.email, u.password);
+        assert.equal(fresh.status, 200);
+        u.cookie = fresh.cookie;
+        assert.equal((await authedFetch(url, u.cookie)).status, 200);
+    });
+
+    it('resets an unencrypted account with the new hash and invalidates its prior session', async () => {
+        const u = await newUser(ctx);
+        const activationKey = randomUUID();
+        psqlQuery(`INSERT INTO user_activations (user_id, activation_key, created)
+            VALUES (${u.user.id}, '${activationKey}', CURRENT_TIMESTAMP);`);
+        const password = `Aa1-${generatePassword()}`;
+        const reset = await fetch(`${u.baseUrl}authentication/resetPassword`, {
+            method: 'POST',
+            body: new URLSearchParams({ activationKey, password }),
+        });
+        assert.equal(reset.status, 200);
+        assert.equal((await reset.json()).success, true);
+        assertModernCredentials(readCredentials(u), password);
+        assert.equal((await authedFetch(`${u.baseUrl}data/accounts.json`, u.cookie)).status, 401);
+        const session = await login(u.baseUrl, u.email, password);
+        assert.equal(session.body.success, true);
+        u.cookie = session.cookie;
     });
 
     it('rejects a duplicate registration', async () => {
@@ -175,6 +265,7 @@ describe('authentication', () => {
         const successes = outcomes.filter((outcome) => outcome.status === 200 && outcome.body.success);
         assert.equal(successes.length, 1, `expected exactly one password change, got HTTP ${outcomes.map((outcome) => outcome.status)}`);
         const [{ password: newPassword }] = successes;
+        assertModernCredentials(readCredentials(u), newPassword);
 
         // The encryption key must have changed (re-encrypted with the new password).
         const keyAfterChange = psqlQuery(`SELECT encryption_key FROM users WHERE id = ${u.user.id};`).trim();

@@ -5,17 +5,11 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.concurrent.Semaphore;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
-
-import org.restlet.data.Status;
-import org.restlet.resource.ResourceException;
 
 import ca.digitalcave.moss.crypto.Crypto;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
@@ -29,7 +23,6 @@ public final class DataKeyWrapper {
 	private static final int NONCE_BYTES = 12;
 	private static final int TAG_BYTES = 16;
 	private static final SecureRandom RANDOM = new SecureRandom();
-	private static final Semaphore DERIVATIONS = new Semaphore(4);
 
 	private DataKeyWrapper() {
 	}
@@ -81,12 +74,12 @@ public final class DataKeyWrapper {
 				if (rounds < 1 || rounds > ITERATIONS) {
 					throw new CryptoException("Invalid legacy data key iterations");
 				}
-				acquireDerivation();
+				PasswordKdf.acquire();
 				try {
 					return Crypto.recoverSecretKey(Crypto.decrypt(password, wrapped));
 				}
 				finally {
-					DERIVATIONS.release();
+					PasswordKdf.release();
 				}
 			}
 			if (parts.length != 5 || !VERSION.equals(parts[0]) || !Integer.toString(ITERATIONS).equals(parts[1])) {
@@ -117,31 +110,15 @@ public final class DataKeyWrapper {
 	}
 
 	private static Cipher cipher(int mode, String password, byte[] salt, byte[] nonce) throws GeneralSecurityException {
-		acquireDerivation();
-		final char[] characters = password.toCharArray();
-		final PBEKeySpec spec = new PBEKeySpec(characters, salt, ITERATIONS, KEY_BYTES * Byte.SIZE);
+		final byte[] derived = PasswordKdf.deriveSha256(password, salt, ITERATIONS, KEY_BYTES);
 		try {
-			final byte[] derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-			try {
-				final Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-				cipher.init(mode, new SecretKeySpec(derived, "AES"), new GCMParameterSpec(TAG_BYTES * Byte.SIZE, nonce));
-				cipher.updateAAD(HEADER.getBytes(StandardCharsets.US_ASCII));
-				return cipher;
-			}
-			finally {
-				Arrays.fill(derived, (byte) 0);
-			}
+			final Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+			cipher.init(mode, new SecretKeySpec(derived, "AES"), new GCMParameterSpec(TAG_BYTES * Byte.SIZE, nonce));
+			cipher.updateAAD(HEADER.getBytes(StandardCharsets.US_ASCII));
+			return cipher;
 		}
 		finally {
-			spec.clearPassword();
-			Arrays.fill(characters, '\0');
-			DERIVATIONS.release();
-		}
-	}
-
-	private static void acquireDerivation() {
-		if (!DERIVATIONS.tryAcquire()) {
-			throw new ResourceException(Status.SERVER_ERROR_SERVICE_UNAVAILABLE, "Data key service is busy. Please retry.");
+			Arrays.fill(derived, (byte) 0);
 		}
 	}
 }

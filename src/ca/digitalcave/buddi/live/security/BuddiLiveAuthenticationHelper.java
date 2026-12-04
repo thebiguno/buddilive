@@ -9,6 +9,7 @@ import java.util.ResourceBundle;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -21,6 +22,7 @@ import org.apache.commons.mail.EmailException;
 import org.apache.commons.mail.HtmlEmail;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.exceptions.PersistenceException;
+import org.restlet.Request;
 import org.restlet.data.ChallengeResponse;
 import org.restlet.data.Form;
 import org.restlet.data.Status;
@@ -32,6 +34,7 @@ import ca.digitalcave.buddi.live.db.Users;
 import ca.digitalcave.buddi.live.db.util.ConstraintsChecker;
 import ca.digitalcave.buddi.live.db.util.DatabaseException;
 import ca.digitalcave.buddi.live.model.User;
+import ca.digitalcave.buddi.live.security.BuddiSessionFilter.LoginProof;
 import ca.digitalcave.buddi.live.util.LocaleUtil;
 import ca.digitalcave.moss.crypto.Crypto;
 import ca.digitalcave.moss.crypto.Crypto.Algorithm;
@@ -63,7 +66,7 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 			throws CryptoException {
 		final String credentials = user.getSecretString();
 		final String wrapper = user.getEncryptionKey();
-		if (!DefaultHash.verify(credentials, currentPassword)) {
+		if (!PasswordHash.verify(credentials, currentPassword)) {
 			throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation().getString("INCORRECT_PASSWORD"));
 		}
 		if (!application.getPasswordChecker().isValid("", newPassword)) {
@@ -114,88 +117,78 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 	//******************* Authentication / User Section *******************//
 	
 	@Override
-	public AuthUser authenticate(String applicationName, ChallengeResponse cr, Form form) {
-		final String identifier = cr.getIdentifier();
-		if (identifier == null){
+	public AuthUser authenticate(String applicationName, ChallengeResponse challenge, Form form) {
+		if (form == null || StringUtils.isBlank(challenge.getIdentifier()) || challenge.getSecret() == null) {
 			return null;
 		}
-//		cr.setIdentifier(identifier.toLowerCase());
-		final String authenticator = CookieAuthenticator.getAuthenticator(cr);
-		final boolean isInteractiveLoginAttempt = form != null && StringUtils.isNotBlank(form.getFirstValue(CookieAuthenticator.FIELD_PASSWORD));
-
-		// Incremental backoff: delay = min(2^(failures-1), 5) seconds
-		// Apply this only to interactive login requests, not passive cookie verification done for regular/static requests.
-		if (isInteractiveLoginAttempt) {
-			final AtomicInteger failures = failedAttempts.get(authenticator);
-			if (failures != null && failures.get() > 0) {
-				final long delayMs = Math.min((1L << (failures.get() - 1)) * 1000L, MAX_BACKOFF_MS);
-				try { Thread.sleep(delayMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+		final String identifier = CookieAuthenticator.getAuthenticator(challenge);
+		final AtomicInteger failures = failedAttempts.get(identifier);
+		if (failures != null && failures.get() > 0) {
+			final long delay = Math.min(1_000L << (Math.min(failures.get(), 4) - 1), MAX_BACKOFF_MS);
+			try {
+				Thread.sleep(delay);
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return null;
 			}
 		}
 
-		final String secret = new String(cr.getSecret());
-		
-		final User user = (User) selectUser(authenticator);
-		if (user == null){
-			//If the user was not found, we do not proceed.
-			if (isInteractiveLoginAttempt){
-				failedAttempts.computeIfAbsent(authenticator, k -> new AtomicInteger(0)).incrementAndGet();
-			}
+		final String password = new String(challenge.getSecret());
+		User user = (User) selectUser(identifier);
+		if (user == null || !PasswordHash.verify(user.getSecretString(), password)) {
+			failedAttempts.computeIfAbsent(identifier, key -> new AtomicInteger()).incrementAndGet();
 			return null;
 		}
 
-		boolean authenticated = false;
-
-		final String storedSecret = new String(user.getSecret());
-
-		boolean legacy = false;
-
-		if (storedSecret.startsWith("SHA-512:")){
-			authenticated = DefaultHash.verify(storedSecret, secret);
-			//if (!storedSecret.startsWith("SHA-512:4e20:")){
-			//	legacy = true;		//If we need to adjust the iterations count, we can do so here.
-			//}
-		}
-		else if (storedSecret.startsWith("SHA-256:")){
-			authenticated = DefaultHash.verify(storedSecret, secret);
-			legacy = true;
-		}
-		else {
-			authenticated = false;	//We only accept SHA-512 passwords.  Plain text passwords no longer will work.
-		}
-		
-		if (authenticated){
-			failedAttempts.remove(authenticator);
-			//We update the DB for legacy hashing algorithms.  This ensures that everyone who logs in will have their password stored in a safe manner.
-			if (legacy){
-				final SqlSession sql2 = application.getSqlSessionFactory().openSession();
-				try {
-					final String upgraded = getHash().generate(secret);
-					if (sql2.getMapper(Users.class).updateUserKeyState(user.getId(), storedSecret, user.getEncryptionKey(),
-							upgraded, user.getEncryptionKey()) != 1) {
-						return null;
-					}
-					sql2.commit();
-					user.setSecretString(upgraded);
-				}
-				catch (Exception e){
-					sql2.rollback(true);
-				}
-				finally {
-					sql2.close();
-				}
+		if (!PasswordHash.isModern(user.getSecretString())) {
+			user = upgradeLoginCredentials(user, identifier, password);
+			if (user == null) {
+				return null;
 			}
+		}
+		failedAttempts.remove(identifier);
+		user.setPlaintextSecret(password);
+		user.setPlaintextIdentifier(challenge.getIdentifier());
+		// Only the login handler can establish the credential proof. It is never serialized into a cookie.
+		Request.getCurrent().getAttributes().put(BuddiSessionFilter.LOGIN_PROOF_ATTRIBUTE,
+				new LoginProof(user.getId(), user.getSecretString()));
+		return user;
+	}
 
-			user.setPlaintextSecret(secret);
-			user.setPlaintextIdentifier(identifier);
-
+	private User upgradeLoginCredentials(User user, String identifier, String password) {
+		final String upgraded = getHash().generate(password);
+		try (SqlSession sql = application.getSqlSessionFactory().openSession()) {
+			if (sql.getMapper(Users.class).upgradeCredentials(user.getId(), user.getSecretString(), upgraded) == 1) {
+				sql.commit();
+				user.setSecretString(upgraded);
+				return user;
+			}
+		}
+		catch (PersistenceException e) {
+			Logger.getLogger(getClass().getName()).log(Level.WARNING, "Could not upgrade the password hash", e);
 			return user;
 		}
-		
-		if (isInteractiveLoginAttempt){
-			failedAttempts.computeIfAbsent(authenticator, k -> new AtomicInteger(0)).incrementAndGet();
+		// A concurrent login may have upgraded this row, or the password may have changed.
+		final User current = (User) selectUser(identifier);
+		if (current != null && current.getId() == user.getId() && PasswordHash.isModern(current.getSecretString())
+				&& PasswordHash.verify(current.getSecretString(), password)) {
+			return current;
 		}
 		return null;
+	}
+
+	User authenticateSession(ChallengeResponse challenge, LoginProof proof) {
+		if (proof == null || challenge.getSecret() == null || StringUtils.isBlank(challenge.getIdentifier())) {
+			return null;
+		}
+		final User user = (User) selectUser(CookieAuthenticator.getAuthenticator(challenge));
+		if (user == null || user.getId() != proof.userId() || !proof.credentials().equals(user.getSecretString())) {
+			return null;
+		}
+		user.setPlaintextSecret(new String(challenge.getSecret()));
+		user.setPlaintextIdentifier(challenge.getIdentifier());
+		return user;
 	}
 
 	@Override
@@ -336,30 +329,34 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 
 	@Override
 	public boolean updatePasswordByActivationKey(String activationKey, String hashedPassword) {
-		final BuddiApplication application = (BuddiApplication) getApplication();
-		final SqlSession sqlSession = application.getSqlSessionFactory().openSession();
-		try {
-			final User user = sqlSession.getMapper(Users.class).selectUserByActivationKey(activationKey);
+		return updatePasswordByActivationKey(activationKey, () -> hashedPassword);
+	}
+
+	public boolean resetPassword(String activationKey, String password) {
+		return updatePasswordByActivationKey(activationKey, () -> getHash().generate(password));
+	}
+
+	private boolean updatePasswordByActivationKey(String activationKey, Supplier<String> hash) {
+		final int userId;
+		try (SqlSession sqlSession = application.getSqlSessionFactory().openSession()) {
+			final Users users = sqlSession.getMapper(Users.class);
+			final User user = users.selectUserByActivationKey(activationKey);
 			if (user == null || user.isEncrypted()) {
-				throw new DatabaseException("Activation key is not valid");
+				return false;
 			}
-			final int count = sqlSession.getMapper(Users.class).updateUserKeyState(user.getId(), user.getSecretString(), null,
-					hashedPassword, null);
+			final int count = users.updateUserKeyState(user.getId(), user.getSecretString(), null, hash.get(), null);
 			if (count != 1) {
-				throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
+				return false;
 			}
-			
 			cleanupUsers(sqlSession, user);
-			
 			sqlSession.commit();
-			return true;
+			userId = user.getId();
 		}
-		catch (DatabaseException e){
+		catch (DatabaseException e) {
 			throw new ResourceException(Status.SERVER_ERROR_INTERNAL, e);
 		}
-		finally {
-			sqlSession.close();
-		}
+		application.revokeSessions(userId);
+		return true;
 	}
 
 	@Override
@@ -544,7 +541,7 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 
 	@Override
 	public Hash getHash() {
-		return new DefaultHash().setAlgorithm("SHA-512").setIterations(20000).setSaltLength(96);
+		return new PasswordHash();
 	}
 	
 	private String getHashedUsername(String username) {

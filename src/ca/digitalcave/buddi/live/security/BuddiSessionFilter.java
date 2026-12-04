@@ -26,6 +26,7 @@ import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 /** Keeps Moss's authentication state on the server and exposes an opaque browser session ID. */
 public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 	static final String SESSION_ATTRIBUTE = BuddiSessionFilter.class.getName();
+	static final String LOGIN_PROOF_ATTRIBUTE = SESSION_ATTRIBUTE + ".loginProof";
 	private static final int MAX_SESSIONS = 4096;
 	private static final long KEY_IDLE_NANOS = Duration.ofMinutes(15).toNanos();
 
@@ -62,6 +63,7 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 	@Override
 	protected void afterHandle(Request request, Response response) {
 		final Session previous = (Session) request.getAttributes().remove(SESSION_ATTRIBUTE);
+		final LoginProof login = (LoginProof) request.getAttributes().remove(LOGIN_PROOF_ATTRIBUTE);
 		if (previous != null) {
 			request.getCookies().removeAll(cookieName);
 		}
@@ -70,10 +72,10 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 			return;
 		}
 		final String path = request.getOriginalRef().getPath().replaceFirst("\\.[^/]+$", "");
-		final boolean rotate = Method.POST.equals(request.getMethod())
-				&& (path.endsWith("/authentication/login") || path.endsWith("/authentication/totpToken")
-						|| path.endsWith("/authentication/totpSetup"));
+		final boolean rotate = login != null || (Method.POST.equals(request.getMethod())
+				&& (path.endsWith("/authentication/totpToken") || path.endsWith("/authentication/totpSetup")));
 		synchronized (sessions) {
+			final LoginProof proof = login != null ? login : previous == null ? null : previous.loginProof();
 			if (previous != null && (rotate || cookie.getMaxAge() == 0)) {
 				sessions.remove(previous.id);
 				previous.revoked = true;
@@ -82,12 +84,12 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 			if (cookie.getMaxAge() == 0 || cookie.getValue() == null || cookie.getValue().isEmpty()) {
 				return;
 			}
-			if (previous != null && !rotate && previous.expired(System.currentTimeMillis())) {
+			if (proof == null) {
 				cookie.setValue("");
 				cookie.setMaxAge(0);
 				return;
 			}
-			final Session session = previous == null || rotate ? new Session() : previous;
+			final Session session = previous == null || rotate ? new Session(proof) : previous;
 			session.authenticationCookie = cookie.getValue();
 			session.expiresAt = Math.min(session.absoluteExpiry,
 					System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(cookie.getMaxAge()));
@@ -106,7 +108,7 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 	public void invalidateKeys(int userId) {
 		synchronized (sessions) {
 			for (Session session : sessions.values()) {
-				if (session.userId == userId) {
+				if (session.proof.userId() == userId) {
 					session.keyGeneration.incrementAndGet();
 					session.key = null;
 				}
@@ -117,7 +119,7 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 	public void revokeUser(int userId) {
 		synchronized (sessions) {
 			sessions.values().removeIf(session -> {
-				if (session.userId != userId) {
+				if (session.proof.userId() != userId) {
 					return false;
 				}
 				session.revoked = true;
@@ -161,13 +163,16 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 		}
 	}
 
+	record LoginProof(int userId, String credentials) {
+	}
+
 	static final class Session {
 		private final String id = UUID.randomUUID().toString();
 		private final long absoluteExpiry = System.currentTimeMillis() + Duration.ofDays(30).toMillis();
 		private volatile String authenticationCookie;
 		private volatile long expiresAt;
 		private volatile boolean revoked;
-		private volatile int userId;
+		private final LoginProof proof;
 		private volatile CachedKey key;
 		private final AtomicLong keyGeneration = new AtomicLong();
 
@@ -175,8 +180,12 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 			return revoked || expiresAt <= now;
 		}
 
-		void bind(int id) {
-			userId = id;
+		private Session(LoginProof proof) {
+			this.proof = proof;
+		}
+
+		LoginProof loginProof() {
+			return expired(System.currentTimeMillis()) ? null : proof;
 		}
 
 		synchronized SecretKey unlock(User user, boolean migrate, BuddiLiveAuthenticationHelper helper) throws CryptoException {
@@ -187,7 +196,7 @@ public final class BuddiSessionFilter extends Filter implements AutoCloseable {
 			final String credentials = user.getSecretString();
 			final long generation = keyGeneration.get();
 			final CachedKey cached = key;
-			if (cached != null && userId == user.getId() && cached.matches(wrapped, credentials)
+			if (cached != null && proof.userId() == user.getId() && cached.matches(wrapped, credentials)
 					&& !cached.idle(System.nanoTime()) && !(migrate && cached.shouldRetryMigration())) {
 				cached.lastUse = System.nanoTime();
 				return cached.key;

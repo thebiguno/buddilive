@@ -48,6 +48,7 @@ import ca.digitalcave.buddi.live.db.liquibase.Migration;
 import ca.digitalcave.buddi.live.resource.DefaultResource;
 import ca.digitalcave.buddi.live.resource.IndexResource;
 import ca.digitalcave.buddi.live.resource.buddilive.AccountsResource;
+import ca.digitalcave.buddi.live.resource.buddilive.ActivateOrResetPasswordResource;
 import ca.digitalcave.buddi.live.resource.buddilive.CategoriesResource;
 import ca.digitalcave.buddi.live.resource.buddilive.ChangePasswordResource;
 import ca.digitalcave.buddi.live.resource.buddilive.DescriptionsResource;
@@ -90,6 +91,7 @@ import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.crypto.ObfuscateUtil;
 import ca.digitalcave.moss.restlet.CookieAuthenticator;
 import ca.digitalcave.moss.restlet.plugin.ExtraFieldsDirective;
+import ca.digitalcave.moss.restlet.resource.ResetPasswordResource;
 import ca.digitalcave.moss.restlet.router.AuthenticationRouter;
 import ca.digitalcave.moss.restlet.util.PasswordChecker;
 import freemarker.ext.beans.BeansWrapper;
@@ -357,7 +359,15 @@ public class BuddiApplication extends Application{
 		//Public data and binary data which should not be filtered through freemarker
 		publicRouter.attach("", new Redirector(getContext(), "index.html", Redirector.MODE_CLIENT_TEMPORARY));
 		publicRouter.attach("/", new Redirector(getContext(), "index.html", Redirector.MODE_CLIENT_TEMPORARY));
-		publicRouter.attach("/authentication", new AuthenticationRouter(this, authenticationHelper, verifier));
+		final AuthenticationRouter authenticationRouter = new AuthenticationRouter(this, authenticationHelper, verifier);
+		authenticationRouter.detach(ResetPasswordResource.class);
+		if (authenticationHelper.getConfig().showRegister) {
+			authenticationRouter.attach("/activate", ActivateOrResetPasswordResource.class);
+		}
+		if (authenticationHelper.getConfig().showForgotPassword) {
+			authenticationRouter.attach("/resetPassword", ActivateOrResetPasswordResource.class);
+		}
+		publicRouter.attach("/authentication", authenticationRouter);
 		publicRouter.attach("/index", IndexResource.class);
 		publicRouter.attach("/stores", comboStoreRouter);
 		publicRouter.attach("/data", privateAuth);

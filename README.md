@@ -28,9 +28,19 @@ the new format even with migration disabled.
 
 Browser sessions and their 15-minute idle data-key cache are local to the
 Buddi instance. A restart requires a fresh sign-in. Use sticky routing if
-running multiple instances. The login password verifier still uses the legacy
-hashing scheme. Upgrading it is a separate step in protecting leaked databases
-and should avoid adding a costly hash check to every authenticated request.
+running multiple instances.
+
+### Login password hashes
+
+New passwords use a versioned PBKDF2-HMAC-SHA256 hash with 600,000 iterations
+and a random salt. Existing SHA-512 and SHA-256 hashes upgrade on successful
+password login. A session records which stored credential it proved, so
+ordinary authenticated requests check the current account and credential
+without running PBKDF2 again. Password changes and resets revoke existing
+sessions. Second-factor verification still applies.
+
+Deploy the password-hash change across all instances together. Older Buddi
+builds cannot verify passwords once their hashes have been upgraded.
 
 In Eclipse, select JDK 21 or newer, refresh the project after pulling library
 changes, then use **Project → Clean** before launching `BuddiLiveStandalone`.

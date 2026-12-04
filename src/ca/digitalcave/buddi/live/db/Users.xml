@@ -65,6 +65,7 @@
 		LEFT JOIN user_activations ON user_activations.user_id = users.id
 		LEFT JOIN user_totp_backups ON user_totp_backups.user_id = users.id AND user_totp_backups.used IS NULL
 		WHERE user_activations.activation_key = #{activationKey}
+			AND user_activations.created >= CURRENT_TIMESTAMP - interval '1 day'
 	</select>
 	
 	<select id="selectEncryptionVersion" resultType="int">
@@ -175,6 +176,12 @@
 		WHERE id = #{userId}
 			AND credentials = #{expectedCredentials}
 			AND encryption_key IS NOT DISTINCT FROM #{expectedWrapper,jdbcType=VARCHAR}
+	</update>
+
+	<update id="upgradeCredentials">
+		UPDATE users
+		SET credentials = #{upgraded}, modified = CURRENT_TIMESTAMP
+		WHERE id = #{userId} AND credentials = #{expected}
 	</update>
 
 	<update id="updateUserEncryptionVersion">
