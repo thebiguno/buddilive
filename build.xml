@@ -45,6 +45,20 @@
 	</target>
 
 	<target name="war-all" depends="test,war-buddilive,war-buddilive-test" description="Build both test and prod server instances"/>
+	
+	<target name="check-clean" description="Fail if the repo has uncommitted changes, so a WAR always maps to a commit">
+		<exec outputproperty="git.status" executable="git" failifexecutionfails="true">
+			<arg value="status"/>
+			<arg value="--porcelain"/>
+		</exec>
+		<condition property="git.dirty">
+			<not>
+				<equals arg1="${git.status}" arg2=""/>
+			</not>
+		</condition>
+		<fail if="git.dirty" message="Uncommitted changes — commit (or stash) them before building a WAR:
+${git.status}"/>
+	</target>
 
 	<target name="update-dependencies" description="Refresh vendored Java libraries using Maven">
 		<exec executable="sh" failonerror="true">
@@ -70,13 +84,13 @@
 		</exec>
 	</target>
 
-	<target name="war-buddilive" depends="test,jar,vite-build" description="Build Buddi Live server instance">
+	<target name="war-buddilive" depends="check-clean,test,jar,vite-build" description="Build Buddi Live server instance">
 		<antcall target="bundle-war" inheritrefs="true" inheritall="false">
 			<param name="conf" value="server"/>
 			<param name="war-name" value="buddilive"/>
 		</antcall>
 	</target>
-	<target name="war-buddilive-test" depends="test,jar,vite-build" description="Build Buddi Live Test server instance">
+	<target name="war-buddilive-test" depends="check-clean,test,jar,vite-build" description="Build Buddi Live Test server instance">
 		<antcall target="bundle-war" inheritrefs="true" inheritall="false">
 			<param name="conf" value="test"/>
 			<param name="war-name" value="buddilive-test"/>
