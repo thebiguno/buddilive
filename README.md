@@ -42,6 +42,18 @@ sessions. Second-factor verification still applies.
 Deploy the password-hash change across all instances together. Older Buddi
 builds cannot verify passwords once their hashes have been upgraded.
 
+### Financial-record encryption rollout
+
+When account encryption is enabled, new or edited financial fields use
+AES-GCM. Existing AES-CBC fields stay readable alongside them. Reading a
+record does not rewrite it, and running a legacy schedule writes the new
+transaction with GCM while keeping the existing schedule readable.
+
+For a staged deployment, set `encryption.records.writeGcm=false` until
+every instance has the new Buddi build and Moss Crypto JAR. Then remove the
+setting or set it to `true`. Disabling GCM writes still permits GCM reads
+with the new build. Older builds cannot read records written in GCM.
+
 In Eclipse, select JDK 21 or newer, refresh the project after pulling library
 changes, then use **Project → Clean** before launching `BuddiLiveStandalone`.
 The embedded server now uses Jetty 12 with Jakarta Servlet 6.

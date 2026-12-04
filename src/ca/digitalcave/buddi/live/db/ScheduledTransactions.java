@@ -30,6 +30,7 @@ public interface ScheduledTransactions {
 	public Integer insertScheduledSplit(@Param("user") User user, @Param("split") Split split);
 	
 	public Integer updateScheduledTransaction(@Param("user") User user, @Param("transaction") ScheduledTransaction transaction);
+	public int updateLastCreatedDate(@Param("user") User user, @Param("transaction") ScheduledTransaction transaction);
 	public Integer updateScheduledSplit(@Param("user") User user, @Param("split") Split split);
 	
 	public Integer deleteAllScheduledTransactions(@Param("user") User user);

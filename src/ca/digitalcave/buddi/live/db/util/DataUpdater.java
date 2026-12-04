@@ -307,12 +307,15 @@ public class DataUpdater {
 					if (tempDate != null && scheduledTransaction.getDescription() != null) {
 						final Transaction t = new Transaction();
 						t.setDate(tempDate);
-						t.setDescription(scheduledTransaction.getDescription());
-						t.setNumber(scheduledTransaction.getNumber());
+						t.setDescription(CryptoUtil.decryptWrapper(scheduledTransaction.getDescription(), user));
+						t.setNumber(CryptoUtil.decryptWrapper(scheduledTransaction.getNumber(), user));
 						t.setSplits(new ArrayList<Split>());
-						for (Split split : scheduledTransaction.getSplits()) {
-							split.setId(null);	//Reset ID and parent ID since we will be re-saving it back to another table
-							split.setTransactionId(null);
+						for (Split template : scheduledTransaction.getSplits()) {
+							final Split split = new Split();
+							split.setFromSource(template.getFromSource());
+							split.setToSource(template.getToSource());
+							split.setAmount(CryptoUtil.decryptWrapper(template.getAmount(), user));
+							split.setMemo(CryptoUtil.decryptWrapper(template.getMemo(), user));
 							t.getSplits().add(split);
 						}
 						t.setScheduledTransactionId(scheduledTransaction.getId());
@@ -327,8 +330,10 @@ public class DataUpdater {
 							if (count != 1) throw new DatabaseException(String.format("Insert failed; expected 1 row, returned %s", count));
 						}
 
-						ConstraintsChecker.checkUpdateScheduledTransaction(scheduledTransaction, user, sqlSession);
-						sqlSession.getMapper(ScheduledTransactions.class).updateScheduledTransaction(user, scheduledTransaction);
+						count = sqlSession.getMapper(ScheduledTransactions.class).updateLastCreatedDate(user, scheduledTransaction);
+						if (count != 1) {
+							throw new DatabaseException("Could not update the scheduled transaction's last created date.");
+						}
 						
 						thereWasAnUpate = true;
 					}
@@ -429,8 +434,6 @@ public class DataUpdater {
 		if (count != 1) {
 			throw new DatabaseException("Account encryption changed. Please retry.");
 		}
-		user.setEncryptionKey(null);
-
 		for (Account a : sqlSession.getMapper(Sources.class).selectAccounts(user)) {
 			a.setName(Crypto.decrypt(key, a.getName()));
 			a.setAccountType(Crypto.decrypt(key, a.getAccountType()));
@@ -461,10 +464,10 @@ public class DataUpdater {
 			sqlSession.getMapper(Transactions.class).updateSplit(user, s);
 		}
 		for (ScheduledTransaction st : sqlSession.getMapper(ScheduledTransactions.class).selectScheduledTransactions(user)){
-			try { st.setScheduleName(Crypto.decrypt(key, st.getScheduleName())); } catch (CryptoException e){}
+			st.setScheduleName(CryptoUtil.decryptWrapper(st.getScheduleName(), user));
 			st.setDescription(Crypto.decrypt(key, st.getDescription()));
 			st.setNumber(Crypto.decrypt(key, st.getNumber()));
-			try { st.setMessage(Crypto.decrypt(key, st.getMessage())); } catch (CryptoException e){}
+			st.setMessage(CryptoUtil.decryptWrapper(st.getMessage(), user));
 			sqlSession.getMapper(ScheduledTransactions.class).updateScheduledTransaction(user, st);
 			for (Split s : st.getSplits()) {
 				s.setAmount(Crypto.decrypt(key, s.getAmount()));
@@ -472,6 +475,7 @@ public class DataUpdater {
 				sqlSession.getMapper(ScheduledTransactions.class).updateScheduledSplit(user, s);
 			}
 		}
+		user.setEncryptionKey(null);
 	}
 	
 	//We added encryption level 0 -> 1 in 2013.  If someone has not logged in since then, they no longer can.

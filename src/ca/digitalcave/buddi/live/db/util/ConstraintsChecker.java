@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
+import javax.crypto.SecretKey;
+
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.session.SqlSession;
 import org.restlet.Application;
@@ -20,8 +22,6 @@ import ca.digitalcave.buddi.live.model.Source;
 import ca.digitalcave.buddi.live.model.Split;
 import ca.digitalcave.buddi.live.model.Transaction;
 import ca.digitalcave.buddi.live.model.User;
-import ca.digitalcave.buddi.live.util.CryptoUtil;
-import ca.digitalcave.moss.crypto.Base64;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 
 public class ConstraintsChecker {
@@ -47,7 +47,7 @@ public class ConstraintsChecker {
 			}
 		}
 
-		if (user.isEncrypted() && !isEncryptedValue(category.getName())){
+		if (user.isEncrypted()) {
 			final BuddiApplication application = (BuddiApplication) Application.getCurrent();
 			category.setName(application.getCrypto().encrypt(user.getDecryptedSecretKey(), category.getName()));
 		}
@@ -70,17 +70,12 @@ public class ConstraintsChecker {
 			}
 		}
 		final BuddiApplication application = (BuddiApplication) Application.getCurrent();
-		if (user.isEncrypted() && !isEncryptedValue(account.getName())){
-			account.setName(application.getCrypto().encrypt(user.getDecryptedSecretKey(), account.getName()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(account.getAccountType())){
-			account.setAccountType(application.getCrypto().encrypt(user.getDecryptedSecretKey(), account.getAccountType()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(account.getBalance())){
-			account.setBalance(application.getCrypto().encrypt(user.getDecryptedSecretKey(), account.getBalance()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(account.getStartBalance())){
-			account.setStartBalance(application.getCrypto().encrypt(user.getDecryptedSecretKey(), account.getStartBalance()));
+		if (user.isEncrypted()) {
+			final SecretKey key = user.getDecryptedSecretKey();
+			account.setName(application.getCrypto().encrypt(key, account.getName()));
+			account.setAccountType(application.getCrypto().encrypt(key, account.getAccountType()));
+			account.setBalance(application.getCrypto().encrypt(key, account.getBalance()));
+			account.setStartBalance(application.getCrypto().encrypt(key, account.getStartBalance()));
 		}
 	}
 
@@ -103,20 +98,14 @@ public class ConstraintsChecker {
 		if (!fromSource.isAccount() && !toSource.isAccount()) throw new DatabaseException("From and To cannot both be categories");
 		if (fromSource.getId() == toSource.getId()) throw new DatabaseException("From and To cannot be the same");
 
-		if (user.isEncrypted() && !isEncryptedValue(split.getMemo())){
-			split.setMemo(application.getCrypto().encrypt(user.getDecryptedSecretKey(), split.getMemo()));
+		checkNonzeroSplit(split);
+		if (user.isEncrypted()) {
+			final SecretKey key = user.getDecryptedSecretKey();
+			split.setMemo(application.getCrypto().encrypt(key, split.getMemo()));
+			split.setAmount(application.getCrypto().encrypt(key, split.getAmount()));
+			split.setFromBalance(application.getCrypto().encrypt(key, split.getFromBalance()));
+			split.setToBalance(application.getCrypto().encrypt(key, split.getToBalance()));
 		}
-		if (user.isEncrypted() && !isEncryptedValue(split.getAmount())){
-			split.setAmount(application.getCrypto().encrypt(user.getDecryptedSecretKey(), split.getAmount()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(split.getFromBalance())){
-			split.setFromBalance(application.getCrypto().encrypt(user.getDecryptedSecretKey(), split.getFromBalance()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(split.getToBalance())){
-			split.setToBalance(application.getCrypto().encrypt(user.getDecryptedSecretKey(), split.getToBalance()));
-		}
-		
-		if (CryptoUtil.decryptWrapperBigDecimal(split.getAmount(), user, true).compareTo(BigDecimal.ZERO) == 0) throw new DatabaseException("Splits cannot have amounts equal to zero.");
 	}
 	
 	public static void checkUpdateSplit(Split split, User user, SqlSession sqlSession) throws DatabaseException, CryptoException {
@@ -133,11 +122,10 @@ public class ConstraintsChecker {
 			checkInsertSplit(split, user, sqlSession);
 		}
 
-		if (user.isEncrypted() && !isEncryptedValue(transaction.getDescription())){
-			transaction.setDescription(application.getCrypto().encrypt(user.getDecryptedSecretKey(), transaction.getDescription()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(transaction.getNumber())){
-			transaction.setNumber(application.getCrypto().encrypt(user.getDecryptedSecretKey(), transaction.getNumber()));
+		if (user.isEncrypted()) {
+			final SecretKey key = user.getDecryptedSecretKey();
+			transaction.setDescription(application.getCrypto().encrypt(key, transaction.getDescription()));
+			transaction.setNumber(application.getCrypto().encrypt(key, transaction.getNumber()));
 		}
 	}
 
@@ -151,7 +139,7 @@ public class ConstraintsChecker {
 		final BuddiApplication application = (BuddiApplication) Application.getCurrent();
 		if (scheduledTransaction.getSplits() == null || scheduledTransaction.getSplits().size() == 0) throw new DatabaseException("A transaction must contain at least one split.");
 		for (Split split : scheduledTransaction.getSplits()) {
-			if (CryptoUtil.decryptWrapperBigDecimal(split.getAmount(), user, true).compareTo(BigDecimal.ZERO) == 0) throw new DatabaseException("Splits cannot have amounts equal to zero.");
+			checkNonzeroSplit(split);
 
 			final Source fromSource = sqlSession.getMapper(Sources.class).selectSource(user, split.getFromSource());
 			final Source toSource = sqlSession.getMapper(Sources.class).selectSource(user, split.getToSource());
@@ -164,28 +152,19 @@ public class ConstraintsChecker {
 			if (!fromSource.isAccount() && !toSource.isAccount()) throw new DatabaseException("From and To cannot both be categories");
 			if (fromSource.getId() == toSource.getId()) throw new DatabaseException("From and To cannot be the same");
 
-			if (user.isEncrypted() && !isEncryptedValue(split.getMemo())){
-				split.setMemo(application.getCrypto().encrypt(user.getDecryptedSecretKey(), split.getMemo()));
-			}
-			if (user.isEncrypted() && !isEncryptedValue(split.getAmount())){
-				split.setAmount(application.getCrypto().encrypt(user.getDecryptedSecretKey(), split.getAmount()));
+			if (user.isEncrypted()) {
+				final SecretKey key = user.getDecryptedSecretKey();
+				split.setMemo(application.getCrypto().encrypt(key, split.getMemo()));
+				split.setAmount(application.getCrypto().encrypt(key, split.getAmount()));
 			}
 		}
 
-		if (user.isEncrypted() && !isEncryptedValue(scheduledTransaction.getScheduleName())){
-			scheduledTransaction.setScheduleName(application.getCrypto().encrypt(user.getDecryptedSecretKey(), scheduledTransaction.getScheduleName()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(scheduledTransaction.getDescription())){
-			scheduledTransaction.setDescription(application.getCrypto().encrypt(user.getDecryptedSecretKey(), scheduledTransaction.getDescription()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(scheduledTransaction.getNumber())){
-			scheduledTransaction.setNumber(application.getCrypto().encrypt(user.getDecryptedSecretKey(), scheduledTransaction.getNumber()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(scheduledTransaction.getScheduleName())){
-			scheduledTransaction.setScheduleName(application.getCrypto().encrypt(user.getDecryptedSecretKey(), scheduledTransaction.getScheduleName()));
-		}
-		if (user.isEncrypted() && !isEncryptedValue(scheduledTransaction.getMessage())){
-			scheduledTransaction.setMessage(application.getCrypto().encrypt(user.getDecryptedSecretKey(), scheduledTransaction.getMessage()));
+		if (user.isEncrypted()) {
+			final SecretKey key = user.getDecryptedSecretKey();
+			scheduledTransaction.setScheduleName(application.getCrypto().encrypt(key, scheduledTransaction.getScheduleName()));
+			scheduledTransaction.setDescription(application.getCrypto().encrypt(key, scheduledTransaction.getDescription()));
+			scheduledTransaction.setNumber(application.getCrypto().encrypt(key, scheduledTransaction.getNumber()));
+			scheduledTransaction.setMessage(application.getCrypto().encrypt(key, scheduledTransaction.getMessage()));
 		}
 	}
 
@@ -203,7 +182,7 @@ public class ConstraintsChecker {
 
 		if (sqlSession.getMapper(Sources.class).selectCategory(user, entry.getCategoryId()) == null) throw new DatabaseException("The specified category is not valid");
 		
-		if (user.isEncrypted() && !isEncryptedValue(entry.getAmount())){
+		if (user.isEncrypted()) {
 			entry.setAmount(application.getCrypto().encrypt(user.getDecryptedSecretKey(), entry.getAmount()));
 		}
 	}
@@ -221,35 +200,9 @@ public class ConstraintsChecker {
 		if (!user.isPremium()) user.setShowReconciled(false);
 	}
 	
-	private static boolean isEncryptedValue(String value){
-		if (StringUtils.isBlank(value)) return false;
-		final String[] split = value.split(":");
-		//Depending on the encryption scheme used, the length will be one of 3, 4, or 5.
-		if (split.length != 3 && split.length != 4 && split.length != 5) {
-			return false;
+	private static void checkNonzeroSplit(Split split) throws DatabaseException {
+		if (StringUtils.isBlank(split.getAmount()) || new BigDecimal(split.getAmount()).signum() == 0) {
+			throw new DatabaseException("Splits cannot have amounts equal to zero.");
 		}
-		
-		try {
-			//Check if the first split is a number between 0 - 3 inclusive
-			int algorithmId = Integer.parseInt(split[0]);
-			if (algorithmId < 0 || algorithmId > 3) {
-				return false;
-			}
-
-			if (Base64.decode(split[2]).length <= 4) {
-				return false;	
-			}
-
-			//Nothing is really special about 4 here... it is just a small value which is smaller than any valid value I have seen.  We could probably calculate what the actual value is, but this is fine for now.
-			//Try decoding the last segment; this is always going to be the message.
-			if (Base64.decode(split[split.length - 1]).length <= 4) {
-				return false;	
-			}
-		}
-		catch (Throwable e){
-			return false;
-		}
-		
-		return true;
 	}
 }

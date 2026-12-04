@@ -229,6 +229,12 @@
 		WHERE id = #{split.id} AND user_id = #{user.id}
 	</update>
 
+	<update id="updateLastCreatedDate">
+		UPDATE scheduledtransactions
+		SET last_created_date = #{transaction.lastCreatedDate,jdbcType=DATE}, modified = CURRENT_TIMESTAMP
+		WHERE id = #{transaction.id} AND user_id = #{user.id}
+	</update>
+
 	
 	<delete id="deleteScheduledTransaction">
 		DELETE FROM scheduledtransactions

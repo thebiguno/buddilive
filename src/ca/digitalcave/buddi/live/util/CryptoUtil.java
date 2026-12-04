@@ -30,6 +30,9 @@ public class CryptoUtil {
 				return Crypto.decrypt(key, value);
 			}
 			catch (CryptoException e){
+				if (Crypto.isAuthenticatedCiphertext(value)) {
+					throw e;
+				}
 				//Especially when upgrading from previous encryption versions, there are some times
 				// where we are expecting an encrypted value but it is actually not encrypted.  This
 				// should not happen in normal operation.

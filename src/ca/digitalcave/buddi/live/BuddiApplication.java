@@ -108,7 +108,8 @@ public class BuddiApplication extends Application{
 	private ComboPooledDataSource ds;
 	private Properties systemProperties = new Properties();
 	private PasswordChecker passwordChecker = new PasswordChecker().setHistoryEnforced(false);
-	private Crypto crypto = new Crypto().setAlgorithm(Algorithm.AES_256).setSaltLength(32).setKeyIterations(1);
+	private final Crypto legacyCrypto = new Crypto().setAlgorithm(Algorithm.AES_256).setSaltLength(32).setKeyIterations(1);
+	private Crypto recordCrypto;
 	private BuddiLiveAuthenticationHelper authenticationHelper;
 	private BuddiSessionFilter sessions;
 	private final ExecutorService emailExecutor = Executors.newFixedThreadPool(2);
@@ -129,6 +130,8 @@ public class BuddiApplication extends Application{
 			getLogger().severe("There was an error loading the config file from WEB-INF/classes/config.properties.  Please ensure that this file exists and is readable.");
 			throw e;
 		}
+		recordCrypto = Boolean.parseBoolean(configProperties.getProperty("encryption.records.writeGcm", "true"))
+				? new Crypto().setAlgorithm(Algorithm.AES_256_GCM) : legacyCrypto;
 
 		ds = new ComboPooledDataSource();
 		ds.setDriverClass(configProperties.getProperty("db.driver"));
@@ -455,7 +458,7 @@ public class BuddiApplication extends Application{
 		return passwordChecker;
 	}
 	public Crypto getCrypto() {
-		return crypto;
+		return recordCrypto;
 	}
 	public BuddiLiveAuthenticationHelper getAuthenticationHelper() {
 		return authenticationHelper;
@@ -469,7 +472,7 @@ public class BuddiApplication extends Application{
 		if (writesVersionedDataKeys() || (previousWrapper != null && !DataKeyWrapper.isLegacy(previousWrapper))) {
 			return DataKeyWrapper.wrap(password, key);
 		}
-		return getCrypto().encrypt(password, Crypto.encodeSecretKey(key));
+		return legacyCrypto.encrypt(password, Crypto.encodeSecretKey(key));
 	}
 
 	public void invalidateDataKeys(int userId) {
