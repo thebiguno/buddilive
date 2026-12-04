@@ -6,3 +6,7 @@
 #db.user=buddilive
 #db.password=password
 #db.query=select 1
+
+# Required: use a different key for production and test, and keep it stable across redeploys.
+# Generate the value with: openssl rand -base64 32
+#session.key=
