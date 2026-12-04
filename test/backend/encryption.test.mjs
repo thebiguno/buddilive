@@ -44,6 +44,13 @@ function legacyValue(key, text) {
     return `1:${iv.toString('base64')}:${bytes.toString('base64')}`;
 }
 
+function gcmValue(key, text) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const ciphertext = Buffer.concat([cipher.update(text, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+    return `4:${nonce.toString('base64')}:${ciphertext.toString('base64')}`;
+}
+
 function readStoredName(account) {
     return psqlQuery(`SELECT name FROM sources WHERE id = ${account.id};`).trim();
 }
@@ -184,4 +191,55 @@ it('copies CBC and GCM budget amounts into missing or zero entries without overw
     assert.equal(storedBudget(user, existing, current), originalExisting);
     await copyBudget(user, current);
     assert.equal(storedBudget(user, zero, current), updated);
+});
+
+it('reads previously double-encrypted budgets in old months, reports and backups, and copies their numeric amounts', async () => {
+    const user = await newUser(ctx);
+    const oldMonth = '2026-08-01';
+    const nextMonth = '2026-09-01';
+    const cbc = await insertCategory(user, 'Old CBC budget');
+    const gcm = await insertCategory(user, 'Old GCM budget');
+    const key = await enableEncryption(user);
+    await insertBudgetEntry(user, cbc.id, '12.34', oldMonth);
+    await insertBudgetEntry(user, gcm.id, '56.78', oldMonth);
+    const doubleCbc = gcmValue(key, legacyValue(key, '12.34'));
+    const doubleGcm = gcmValue(key, storedBudget(user, gcm, oldMonth));
+    for (const [category, stored] of [[cbc, doubleCbc], [gcm, doubleGcm]]) {
+        psqlQuery(`UPDATE entries SET amount = '${stored}' WHERE user_id = ${user.user.id}
+            AND category = ${category.id} AND entry_date = '${oldMonth}';`);
+    }
+
+    const budgets = await readBudget(user, oldMonth);
+    assert.equal(budgets.find(row => row.id === cbc.id).currentAmount, 12.34);
+    assert.equal(budgets.find(row => row.id === gcm.id).currentAmount, 56.78);
+    const report = await authedFetch(
+        `${user.baseUrl}data/report/budgetvsactual.json?interval=PLUGIN_FILTER_OTHER&startDate=${oldMonth}&endDate=2026-08-31`,
+        user.cookie,
+    );
+    assert.equal(report.status, 200);
+    const { data } = await report.json();
+    assert.equal(data.find(row => row.category === 'Old CBC budget').budgeted, 12.34);
+    assert.equal(data.find(row => row.category === 'Old GCM budget').budgeted, 56.78);
+
+    const backup = await authedFetch(`${user.baseUrl}data/backup.json`, user.cookie);
+    assert.equal(backup.status, 200);
+    const { entries } = await backup.json();
+    assert.deepEqual(entries.filter(entry => entry.date === oldMonth).map(entry => entry.amount).sort(), ['12.34', '56.78']);
+
+    await copyBudget(user, nextMonth);
+    const copied = await readBudget(user, nextMonth);
+    assert.equal(copied.find(row => row.id === cbc.id).currentAmount, 12.34);
+    assert.equal(copied.find(row => row.id === gcm.id).currentAmount, 56.78);
+    assert.equal(decryptNewValue(key, storedBudget(user, cbc, nextMonth)), '12.34');
+    assert.equal(decryptNewValue(key, storedBudget(user, gcm, nextMonth)), '56.78');
+    assert.equal(storedBudget(user, cbc, oldMonth), doubleCbc, 'reads and copies must leave the original budget alone');
+    assert.equal(storedBudget(user, gcm, oldMonth), doubleGcm);
+
+    const unencrypt = await authedFetch(`${user.baseUrl}data/userpreferences`, user.cookie, {
+        method: 'POST',
+        json: { action: 'update', encrypt: false, encryptPassword: user.password },
+    });
+    assert.equal(unencrypt.status, 200, await unencrypt.text());
+    assert.equal(storedBudget(user, cbc, oldMonth), '12.34');
+    assert.equal(storedBudget(user, gcm, oldMonth), '56.78');
 });

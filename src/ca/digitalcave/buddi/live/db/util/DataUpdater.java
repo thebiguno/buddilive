@@ -445,7 +445,7 @@ public class DataUpdater {
 			sqlSession.getMapper(Sources.class).updateCategory(user, c);
 		}
 		for (Entry e : sqlSession.getMapper(Entries.class).selectEntries(user)){
-			e.setAmount(Crypto.decrypt(key, e.getAmount()));
+			e.setAmount(CryptoUtil.decryptBudgetAmount(e.getAmount(), user).toPlainString());
 			sqlSession.getMapper(Entries.class).updateEntry(user, e);
 		}
 		for (Transaction t : sqlSession.getMapper(Transactions.class).selectTransactions(user)){

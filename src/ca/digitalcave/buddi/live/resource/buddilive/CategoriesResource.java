@@ -114,12 +114,12 @@ public class CategoriesResource extends ServerResource {
 		sb.setLength(0);
 		
 
-		final BigDecimal currentAmount = CryptoUtil.decryptWrapperBigDecimal(category.getCurrentEntry().getAmount(), user, true);
+		final BigDecimal currentAmount = CryptoUtil.decryptBudgetAmount(category.getCurrentEntry().getAmount(), user);
 		result.put("current", FormatUtil.formatCurrency(currentAmount, user));
 		result.put("currentAmount", currentAmount);
 		result.put("currentStyle", (currentAmount.compareTo(BigDecimal.ZERO) == 0) ? FormatUtil.formatGray() : (FormatUtil.isRed(category, currentAmount) ? FormatUtil.formatRed() : ""));
 		
-		final BigDecimal previousAmount = CryptoUtil.decryptWrapperBigDecimal(category.getPreviousEntry().getAmount(), user, true);
+		final BigDecimal previousAmount = CryptoUtil.decryptBudgetAmount(category.getPreviousEntry().getAmount(), user);
 		result.put("previous", FormatUtil.formatCurrency(previousAmount, user));
 //		result.put("previousAmount", previousAmount);
 		result.put("previousStyle", (previousAmount.compareTo(BigDecimal.ZERO) == 0) ? FormatUtil.formatGray() : (FormatUtil.isRed(category, previousAmount) ? FormatUtil.formatRed() : ""));
@@ -205,13 +205,13 @@ public class CategoriesResource extends ServerResource {
 				final Entries entries = sqlSession.getMapper(Entries.class);
 				final Map<Integer, Entry> currentEntries = entries.selectEntries(user, currentDate);
 				for (Entry previous : entries.selectEntries(user, previousDate).values()) {
-					final BigDecimal amount = CryptoUtil.decryptWrapperBigDecimal(previous.getAmount(), user, true);
+					final BigDecimal amount = CryptoUtil.decryptBudgetAmount(previous.getAmount(), user);
 					if (amount.signum() == 0) {
 						continue;
 					}
 
 					final Entry current = currentEntries.get(previous.getCategoryId());
-					if (current != null && CryptoUtil.decryptWrapperBigDecimal(current.getAmount(), user, true).signum() != 0) {
+					if (current != null && CryptoUtil.decryptBudgetAmount(current.getAmount(), user).signum() != 0) {
 						continue;
 					}
 

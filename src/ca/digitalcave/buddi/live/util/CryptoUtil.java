@@ -7,6 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import ca.digitalcave.buddi.live.model.User;
 import ca.digitalcave.moss.crypto.Crypto;
+import ca.digitalcave.moss.crypto.Crypto.Algorithm;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 
 public class CryptoUtil {
@@ -21,6 +22,18 @@ public class CryptoUtil {
 		else {
 			return new BigDecimal(value);
 		}
+	}
+
+	public static BigDecimal decryptBudgetAmount(String storedAmount, User user) throws CryptoException {
+		String amount = decryptWrapper(storedAmount, user);
+		// Affected copies put an encrypted amount through the write path again.
+		// Open one additional AES envelope only if the first unwrap succeeded.
+		if (amount != null && !amount.equals(storedAmount)
+				&& (Crypto.isAuthenticatedCiphertext(amount) || amount.startsWith(Algorithm.AES_128.id + ":")
+						|| amount.startsWith(Algorithm.AES_256.id + ":"))) {
+			amount = Crypto.decrypt(user.getDecryptedSecretKey(), amount);
+		}
+		return StringUtils.isBlank(amount) ? BigDecimal.ZERO : new BigDecimal(amount);
 	}
 	
 	public static String decryptWrapper(String value, User user) throws CryptoException {

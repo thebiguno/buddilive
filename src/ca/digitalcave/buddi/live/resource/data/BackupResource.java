@@ -122,7 +122,7 @@ public class BackupResource extends ServerResource {
 		final JSONObject e = new JSONObject();
 		e.put("date", FormatUtil.formatDateInternal((Date) entry.getDate()));
 		e.put("category", sourceUUIDsById.get(entry.getCategoryId()));
-		e.put("amount", CryptoUtil.decryptWrapperBigDecimal(entry.getAmount(), user, true).toPlainString());
+		e.put("amount", CryptoUtil.decryptBudgetAmount(entry.getAmount(), user).toPlainString());
 		result.append("entries", e);
 	}
 	
