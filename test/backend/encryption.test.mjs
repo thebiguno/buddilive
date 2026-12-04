@@ -2,7 +2,7 @@ import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
 import {
-    authedFetch, checkPostgres, cleanupAll, insertAccount, insertCategory, insertScheduledTransaction, insertTransaction,
+    authedFetch, checkPostgres, cleanupAll, insertAccount, insertBudgetEntry, insertCategory, insertScheduledTransaction, insertTransaction,
     listAccounts, newUser, psqlQuery, startServer, stopServer, sweepStaleUsers,
 } from './helpers.mjs';
 
@@ -55,6 +55,28 @@ function decryptNewValue(key, value) {
     const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(nonce, 'base64'));
     decipher.setAuthTag(bytes.subarray(-16));
     return Buffer.concat([decipher.update(bytes.subarray(0, -16)), decipher.final()]).toString();
+}
+
+function storedBudget(user, category, date) {
+    return psqlQuery(`SELECT amount FROM entries WHERE user_id = ${user.user.id}
+        AND category = ${category.id} AND entry_date = '${date}';`).trim();
+}
+
+async function copyBudget(user, date) {
+    const response = await authedFetch(`${user.baseUrl}data/categories`, user.cookie, {
+        method: 'POST',
+        json: { action: 'copyFromPrevious', type: 'MONTH', date },
+    });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.success, true);
+}
+
+async function readBudget(user, date) {
+    const response = await authedFetch(`${user.baseUrl}data/categories?periodType=MONTH&date=${date}`, user.cookie);
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    return body.children;
 }
 
 it('writes GCM financial records, reads old CBC fields alongside them, and preserves ciphertext-shaped input', async () => {
@@ -129,4 +151,37 @@ it('fails closed when a stored GCM field has an invalid authentication tag', asy
     const response = await authedFetch(`${user.baseUrl}data/accounts.json`, user.cookie);
     assert.equal(response.status, 500);
     assert.ok(!(await response.text()).includes(invalid), 'corrupted ciphertext must not be returned as plaintext');
+});
+
+it('copies CBC and GCM budget amounts into missing or zero entries without overwriting a nonzero budget', async () => {
+    const user = await newUser(ctx);
+    const missing = await insertCategory(user, 'Missing destination');
+    const zero = await insertCategory(user, 'Zero destination');
+    const existing = await insertCategory(user, 'Existing destination');
+    const previous = '2026-07-01';
+    const current = '2026-08-01';
+    const key = await enableEncryption(user);
+
+    await insertBudgetEntry(user, missing.id, '12.34', previous);
+    await insertBudgetEntry(user, zero.id, '56.78', previous);
+    await insertBudgetEntry(user, existing.id, '25.00', previous);
+    await insertBudgetEntry(user, zero.id, '0', current);
+    await insertBudgetEntry(user, existing.id, '89.01', current);
+    const oldCbc = legacyValue(key, '12.34');
+    psqlQuery(`UPDATE entries SET amount = '${oldCbc}' WHERE user_id = ${user.user.id}
+        AND category = ${missing.id} AND entry_date = '${previous}';`);
+    const originalExisting = storedBudget(user, existing, current);
+
+    await copyBudget(user, current);
+    const budgets = await readBudget(user, current);
+    assert.equal(budgets.find(row => row.id === missing.id).currentAmount, 12.34);
+    assert.equal(budgets.find(row => row.id === zero.id).currentAmount, 56.78);
+    assert.equal(budgets.find(row => row.id === existing.id).currentAmount, 89.01);
+    assert.equal(decryptNewValue(key, storedBudget(user, missing, current)), '12.34');
+    const updated = storedBudget(user, zero, current);
+    assert.equal(decryptNewValue(key, updated), '56.78');
+    assert.equal(storedBudget(user, missing, previous), oldCbc);
+    assert.equal(storedBudget(user, existing, current), originalExisting);
+    await copyBudget(user, current);
+    assert.equal(storedBudget(user, zero, current), updated);
 });

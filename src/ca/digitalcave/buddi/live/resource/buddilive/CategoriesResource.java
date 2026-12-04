@@ -202,24 +202,34 @@ public class CategoriesResource extends ServerResource {
 				final Date currentDate = period.getStartOfBudgetPeriod(FormatUtil.parseDateInternal(request.getString("date")));
 				final Date previousDate = period.getBudgetPeriodOffset(currentDate, -1);
 				
-				final Map<Integer, Entry> previousEntries = sqlSession.getMapper(Entries.class).selectEntries(user, previousDate);
-				final Map<Integer, Entry> currentEntries = sqlSession.getMapper(Entries.class).selectEntries(user, currentDate);
-				for (Integer categoryId : previousEntries.keySet()) {
-					if (CryptoUtil.decryptWrapperBigDecimal(previousEntries.get(categoryId).getAmount(), user, true).compareTo(BigDecimal.ZERO) != 0){
-						if (currentEntries.get(categoryId) == null){
-							final Entry entry = previousEntries.get(categoryId);
-							entry.setDate(currentDate);
-							ConstraintsChecker.checkInsertEntry(entry, user, sqlSession);
-							int count = sqlSession.getMapper(Entries.class).insertEntry(user, entry);
-							if (count != 1) throw new DatabaseException(String.format("Insert failed; expected 1 row, returned %s", count));
-						}
-						else if (CryptoUtil.decryptWrapperBigDecimal(currentEntries.get(categoryId).getAmount(), user, true).compareTo(BigDecimal.ZERO) == 0){
-							final Entry entry = currentEntries.get(categoryId);
-							entry.setAmount(previousEntries.get(categoryId).getAmount());
-							ConstraintsChecker.checkUpdateEntry(entry, user, sqlSession);
-							int count = sqlSession.getMapper(Entries.class).updateEntry(user, entry);
-							if (count != 1) throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
-						}
+				final Entries entries = sqlSession.getMapper(Entries.class);
+				final Map<Integer, Entry> currentEntries = entries.selectEntries(user, currentDate);
+				for (Entry previous : entries.selectEntries(user, previousDate).values()) {
+					final BigDecimal amount = CryptoUtil.decryptWrapperBigDecimal(previous.getAmount(), user, true);
+					if (amount.signum() == 0) {
+						continue;
+					}
+
+					final Entry current = currentEntries.get(previous.getCategoryId());
+					if (current != null && CryptoUtil.decryptWrapperBigDecimal(current.getAmount(), user, true).signum() != 0) {
+						continue;
+					}
+
+					final Entry entry = new Entry();
+					entry.setCategoryId(previous.getCategoryId());
+					entry.setDate(currentDate);
+					entry.setAmount(amount.toPlainString());
+					final int count;
+					if (current == null) {
+						ConstraintsChecker.checkInsertEntry(entry, user, sqlSession);
+						count = entries.insertEntry(user, entry);
+					}
+					else {
+						ConstraintsChecker.checkUpdateEntry(entry, user, sqlSession);
+						count = entries.updateEntry(user, entry);
+					}
+					if (count != 1) {
+						throw new DatabaseException(String.format("Budget copy failed; expected 1 row, returned %s", count));
 					}
 				}
 			}
