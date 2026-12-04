@@ -135,7 +135,7 @@ export function resolveClasspath() {
 
 let sessionKeyFile;
 
-function testSessionKeyFile() {
+export function testSessionKeyFile() {
     if (!sessionKeyFile) {
         const dir = mkdtempSync(path.join(tmpdir(), 'buddilive-test-session-'));
         sessionKeyFile = path.join(dir, 'key');

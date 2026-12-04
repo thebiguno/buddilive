@@ -8,6 +8,8 @@ import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -28,6 +30,50 @@ import liquibase.resource.Resource;
 public class Migration {
 
 	public static void migrate(SqlSessionFactory sqlSessionFactory, Context context) throws Exception {
+		// Liquibase retains its scope in an inheritable thread-local even after close().
+		// Let the migration thread terminate before returning control to the servlet container.
+		final FutureTask<Void> migration = new FutureTask<>(() -> {
+			runMigration(sqlSessionFactory, context);
+			return null;
+		});
+		final Thread worker = Thread.ofPlatform()
+				.name("buddi-liquibase-migration")
+				.inheritInheritableThreadLocals(false)
+				.unstarted(migration);
+		worker.setContextClassLoader(Thread.currentThread().getContextClassLoader());
+		worker.start();
+
+		InterruptedException interrupted = null;
+		while (worker.isAlive()) {
+			try {
+				worker.join();
+			}
+			catch (InterruptedException e) {
+				interrupted = e;
+				worker.interrupt();
+			}
+		}
+		if (interrupted != null) {
+			Thread.currentThread().interrupt();
+			throw interrupted;
+		}
+
+		try {
+			migration.get();
+		}
+		catch (ExecutionException e) {
+			final Throwable cause = e.getCause();
+			if (cause instanceof Exception exception) {
+				throw exception;
+			}
+			if (cause instanceof Error error) {
+				throw error;
+			}
+			throw new IllegalStateException(cause);
+		}
+	}
+
+	private static void runMigration(SqlSessionFactory sqlSessionFactory, Context context) throws Exception {
 		final SqlSession sqlSession = sqlSessionFactory.openSession();
 		try {
 			final Connection conn = sqlSession.getConnection();
