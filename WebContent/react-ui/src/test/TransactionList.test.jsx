@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import App from '../App';
 import { AppProvider } from '../context/AppContext';
 import { TransactionList } from '../components/transactions/TransactionList';
 import { api } from '../lib/api';
@@ -90,6 +91,40 @@ describe('TransactionList', () => {
 
         expect(onTransactionSelect).toHaveBeenCalledTimes(1);
         expect(onTransactionSelect.mock.calls[0][0].description).toBe('Grocery run');
+    });
+
+    it('reloads on save or account changes and keeps row selection local', async () => {
+        const user = userEvent.setup();
+        api.accounts.list.mockResolvedValue({
+            children: [
+                { id: 7, name: 'Checking account', nodeType: 'account', type: 'D', children: [] },
+                { id: 8, name: 'Savings account', nodeType: 'account', type: 'D', children: [] },
+            ],
+        });
+        api.transactions.splitSources.mockResolvedValue({ from: [], to: [] });
+        render(<App />);
+
+        await user.click(await screen.findByText('Checking account'));
+        const first = await screen.findByText('Grocery run');
+        expect(api.transactions.list).toHaveBeenLastCalledWith('?source=7&start=0&limit=0');
+        api.transactions.list.mockClear();
+
+        await user.click(first);
+        expect(screen.getByPlaceholderText('Description')).toHaveValue('Grocery run');
+        await user.click(screen.getByText('Paycheck'));
+        expect(screen.getByPlaceholderText('Description')).toHaveValue('Paycheck');
+        await user.click(screen.getByRole('button', { name: 'Clear' }));
+        expect(screen.getByPlaceholderText('Description')).toHaveValue('');
+        expect(api.transactions.list).not.toHaveBeenCalled();
+
+        await user.click(first);
+        await user.click(screen.getByRole('button', { name: 'Update Transaction' }));
+        expect(api.transactions.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'update', id: 11 }));
+        expect(api.transactions.list).toHaveBeenCalledExactlyOnceWith('?source=7&start=0&limit=0');
+        api.transactions.list.mockClear();
+
+        await user.click(screen.getByText('Savings account'));
+        expect(api.transactions.list).toHaveBeenCalledExactlyOnceWith('?source=8&start=0&limit=0');
     });
 
     it('passes the account id to the API', async () => {

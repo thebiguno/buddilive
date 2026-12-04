@@ -52,12 +52,13 @@ function AccountsTabLayout({ selectedAccount, setSelectedAccount, setSelectedTra
   const startWidth = useRef(0);
   const pendingTransactionReloadResolve = useRef(null);
 
-  function onTransactionsLoaded() {
+  // TransactionList uses this callback in its load effect. Keep it stable when selection changes.
+  const onTransactionsLoaded = useCallback(() => {
     if (!pendingTransactionReloadResolve.current) return;
     const resolve = pendingTransactionReloadResolve.current;
     pendingTransactionReloadResolve.current = null;
     resolve();
-  }
+  }, []);
 
   function onDividerMouseDown(e) {
     dragging.current = true;
