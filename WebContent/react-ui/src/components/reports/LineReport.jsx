@@ -54,6 +54,7 @@ export function BalancesOverTimeReport({ options, accountTree }) {
               stroke={COLORS[i % COLORS.length]}
               dot={false}
               strokeWidth={2}
+              isAnimationActive={false}
             />
           ))}
         </LineChart>
@@ -86,7 +87,7 @@ export function NetWorthOverTimeReport({ options }) {
           <YAxis tick={{ fontSize: 10 }} />
           <Tooltip />
           <Legend />
-          <Line type="monotone" dataKey="netWorth" name={t('NET_WORTH', 'Net Worth')} stroke={COLORS[0]} dot={false} strokeWidth={2} />
+          <Line type="monotone" dataKey="netWorth" name={t('NET_WORTH', 'Net Worth')} stroke={COLORS[0]} dot={false} strokeWidth={2} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>

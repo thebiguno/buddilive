@@ -70,7 +70,7 @@ export function TopPayeesBySpendReport({ options }) {
             <XAxis type="number" tickFormatter={v => currencyFormatter(v, locale, currency)} tick={{ fontSize: 10 }} />
             <YAxis type="category" dataKey="payee" tick={{ fontSize: 10 }} width={115} />
             <Tooltip formatter={(v, _n, props) => [`${props.payload.formatted} (${props.payload.pct})`, spendKey]} />
-            <Bar dataKey={spendKey} radius={[0, 3, 3, 0]}>
+            <Bar dataKey={spendKey} radius={[0, 3, 3, 0]} isAnimationActive={false}>
               {chartData.map((_, i) => (
                 <Cell key={i} fill={COLORS[i % COLORS.length]} />
               ))}
@@ -281,6 +281,7 @@ export function CategoryDrillDownReport({ options }) {
                   name={series.name}
                   stroke={COLORS[i % COLORS.length]}
                   strokeWidth={2}
+                  isAnimationActive={false}
                   dot={{
                     r: 3,
                     style: { cursor: drillable ? 'pointer' : 'default' },
@@ -343,10 +344,10 @@ export function ProjectedBalanceReport({ options, accountTree }) {
             <YAxis tickFormatter={v => currencyFormatter(v, locale, currency)} tick={{ fontSize: 10 }} />
             <Tooltip formatter={(v) => formatLocaleCurrency(v, locale, currency, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} />
             <Legend />
-            <Line type="monotone" dataKey="netWorth" name={t('NET_WORTH', 'Net Worth')} stroke="#4e79a7" strokeWidth={2} dot={false} strokeDasharray="5 5" />
+            <Line type="monotone" dataKey="netWorth" name={t('NET_WORTH', 'Net Worth')} stroke="#4e79a7" strokeWidth={2} dot={false} strokeDasharray="5 5" isAnimationActive={false} />
             {series.map((s, i) => (
               <Line key={s.key} type="monotone" dataKey={s.key} name={s.name}
-                stroke={COLORS[(i + 1) % COLORS.length]} dot={false} strokeWidth={1.5} />
+                stroke={COLORS[(i + 1) % COLORS.length]} dot={false} strokeWidth={1.5} isAnimationActive={false} />
             ))}
           </LineChart>
         </ResponsiveContainer>
@@ -392,7 +393,7 @@ export function DebtPaydownReport({ options }) {
           <Legend />
           {series.map((s, i) => (
             <Line key={s.id} type="monotone" dataKey={`a${s.id}`} name={s.name}
-              stroke={COLORS[i % COLORS.length]} dot={false} strokeWidth={2} />
+              stroke={COLORS[i % COLORS.length]} dot={false} strokeWidth={2} isAnimationActive={false} />
           ))}
         </LineChart>
       </ResponsiveContainer>

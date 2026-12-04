@@ -39,6 +39,7 @@ export function PieReport({ type, options }) {
             outerRadius="60%"
             label={({ label, percent }) => `${label} (${formatLocaleNumber(percent * 100, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)`}
             labelLine={true}
+            isAnimationActive={false}
           >
             {data.map((_, i) => (
               <Cell key={i} fill={COLORS[i % COLORS.length]} />

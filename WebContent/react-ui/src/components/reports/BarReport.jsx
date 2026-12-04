@@ -67,8 +67,8 @@ export function BudgetVsActualReport({ options }) {
           <YAxis tickFormatter={v => currencyFormatter(v, locale, currency)} tick={{ fontSize: 10 }} />
           <Tooltip formatter={(v) => formatLocaleCurrency(v, locale, currency, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} />
           <Legend />
-          <Bar dataKey={budgetedKey} fill={BUDGET_COLOR} />
-          <Bar dataKey={actualKey} fill={ACTUAL_COLOR} />
+          <Bar dataKey={budgetedKey} fill={BUDGET_COLOR} isAnimationActive={false} />
+          <Bar dataKey={actualKey} fill={ACTUAL_COLOR} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -130,9 +130,9 @@ export function MonthlyCashFlowReport({ options }) {
           <Tooltip content={<CashFlowTooltip formatCurrency={formatCurrency} />} />
           <Legend />
           <ReferenceLine y={0} stroke="#666" />
-          <Bar dataKey={incomeKey} fill={INCOME_COLOR} />
-          <Bar dataKey={expensesKey} fill={EXPENSE_COLOR} />
-          <Bar dataKey={netKey}>
+          <Bar dataKey={incomeKey} fill={INCOME_COLOR} isAnimationActive={false} />
+          <Bar dataKey={expensesKey} fill={EXPENSE_COLOR} isAnimationActive={false} />
+          <Bar dataKey={netKey} isAnimationActive={false}>
             {chartData.map((entry, i) => (
               <Cell key={i} fill={entry[netKey] >= 0 ? NET_POS_COLOR : NET_NEG_COLOR} fillOpacity={0.7} />
             ))}
@@ -178,7 +178,7 @@ export function SavingsRateReport({ options }) {
           <Tooltip formatter={(v) => `${formatLocaleNumber(v, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`} />
           <Legend />
           <ReferenceLine y={0} stroke="#666" />
-          <Line type="monotone" dataKey={savingsRateKey} stroke={SAVINGS_COLOR} strokeWidth={2} dot={{ r: 3 }} />
+          <Line type="monotone" dataKey={savingsRateKey} stroke={SAVINGS_COLOR} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -232,8 +232,8 @@ export function YearOverYearReport({ options }) {
             <YAxis tickFormatter={v => currencyFormatter(v, locale, currency)} tick={{ fontSize: 10 }} />
             <Tooltip formatter={(v) => formatLocaleCurrency(v, locale, currency, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} />
             <Legend />
-            <Bar dataKey={currentKey} fill={CURRENT_COLOR} />
-            <Bar dataKey={previousKey} fill={PREVIOUS_COLOR} />
+            <Bar dataKey={currentKey} fill={CURRENT_COLOR} isAnimationActive={false} />
+            <Bar dataKey={previousKey} fill={PREVIOUS_COLOR} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>
       </div>
