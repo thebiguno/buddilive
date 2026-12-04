@@ -12,7 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -383,20 +383,41 @@ function writeState(name, entries) {
 
 /**
  * Delete users recorded by a previously interrupted run (hard kill, crash,
- * reboot), then reset the state file for this run.
+ * reboot). If the state file no longer references any existing users — the
+ * run was already cleaned — delete the file entirely, so its presence is a
+ * reliable signal that there is something to sweep. If any delete fails,
+ * keep the file with only the un-swept entries so the next run retries.
  */
 export function sweepStaleUsers(name) {
     const entries = readState(name);
+    const remaining = [];
     for (const entry of entries) {
+        const id = entry.id != null ? Number(entry.id) : null;
+        const where = id ? `id = ${id}` : `identifier = '${identifierHash(entry.email)}'`;
         try {
-            if (entry.id) psqlQuery(`DELETE FROM users WHERE id = ${Number(entry.id)};`);
-            else if (entry.email) psqlQuery(`DELETE FROM users WHERE identifier = '${identifierHash(entry.email)}';`);
+            const existing = Number(psqlQuery(`SELECT count(*) FROM users WHERE ${where};`).trim());
+            if (existing > 0) {
+                psqlQuery(`DELETE FROM users WHERE ${where};`);
+                const after = Number(psqlQuery(`SELECT count(*) FROM users WHERE ${where};`).trim());
+                if (after > 0) {
+                    console.error(`Failed to sweep stale test user ${entry.email || entry.id}: delete did not take effect`);
+                    remaining.push(entry);
+                }
+            }
         }
         catch (err) {
             console.error(`Failed to sweep stale test user ${entry.email || entry.id}:`, err.message);
+            remaining.push(entry);
         }
     }
-    if (entries.length > 0) writeState(name, []);
+    if (remaining.length === 0) {
+        // Nothing references an existing user — remove the state file entirely.
+        try { rmSync(stateFile(name), { force: true }); } catch {}
+    }
+    else {
+        // Keep only the un-swept entries for the next run's sweep.
+        writeState(name, remaining);
+    }
 }
 
 /** Record (or update) a user in the state file. One entry per email. */
@@ -405,7 +426,14 @@ export function recordUser(name, entry) {
 }
 
 export function forgetUser(name, email) {
-    writeState(name, readState(name).filter((e) => e.email !== email));
+    const remaining = readState(name).filter((e) => e.email !== email);
+    if (remaining.length === 0) {
+        // Nothing left to track — remove the state file entirely.
+        try { rmSync(stateFile(name), { force: true }); } catch {}
+    }
+    else {
+        writeState(name, remaining);
+    }
 }
 
 // ------------------------------------------------------- data fixtures
