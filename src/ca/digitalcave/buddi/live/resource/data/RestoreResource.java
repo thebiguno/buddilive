@@ -87,36 +87,47 @@ public class RestoreResource extends ServerResource {
 					public InputStream getInputStream() throws IOException { return entity.getStream(); }
 				});
 
-				// Process only the uploaded item called "fileToUpload" and
-				// save it on disk
-				for (final Iterator<DiskFileItem> it = items.iterator(); it.hasNext(); ) {
-					DiskFileItem fi = it.next();
-					if (fi.getFieldName().equals("file")) {
-						//If deleteData is selected, delete all data prior to inserting.
-						if ("true".equals(getQuery().getFirstValue("deleteData", "false"))){
-							//Everything in the system will cascade from sources and transactions
-							sqlSession.getMapper(Sources.class).deleteAllSources(user);
-							sqlSession.getMapper(Transactions.class).deleteAllTransactions(user);
-							sqlSession.getMapper(ScheduledTransactions.class).deleteAllScheduledTransactions(user);
-						}
-						
-						final JSONObject request = new JSONObject(fi.getString(StandardCharsets.UTF_8));
-
-						final Map<String, Integer> sourceIDsByUUID = new HashMap<String, Integer>();
-						restoreAccounts(request, user, sqlSession, sourceIDsByUUID);
-						restoreCategories(request, user, sqlSession, sourceIDsByUUID);
-						restoreEntries(request, user, sqlSession, sourceIDsByUUID);
-						restoreTransactions(request, user, sqlSession, sourceIDsByUUID);
-						restoreScheduledTransactions(request, user, sqlSession, sourceIDsByUUID);
-
-						DataUpdater.updateBalances(user, sqlSession);
-
-						sqlSession.commit();
-						final JSONObject result = new JSONObject();
-						result.put("success", true);
-						return new JsonRepresentation(result);
-					}
+			// Process only the uploaded item called "file" and the "deleteData"
+			// form field that controls whether the existing data is replaced first.
+			// Both are collected in a single pass over the items and acted upon afterwards,
+			// since the file item can precede the deleteData form field in the request body.
+			DiskFileItem fileItem = null;
+			boolean deleteData = false;
+			for (final Iterator<DiskFileItem> it = items.iterator(); it.hasNext(); ) {
+				final DiskFileItem item = it.next();
+				if ("file".equals(item.getFieldName())) {
+					fileItem = item;
 				}
+				else if ("deleteData".equals(item.getFieldName()) && item.isFormField()) {
+					deleteData = "true".equals(item.getString(StandardCharsets.UTF_8).trim());
+				}
+			}
+			
+			if (fileItem != null) {
+				//If deleteData is selected, delete all data prior to inserting.
+				if (deleteData) {
+					//Everything in the system will cascade from sources and transactions
+					sqlSession.getMapper(Sources.class).deleteAllSources(user);
+					sqlSession.getMapper(Transactions.class).deleteAllTransactions(user);
+					sqlSession.getMapper(ScheduledTransactions.class).deleteAllScheduledTransactions(user);
+				}
+				
+				final JSONObject request = new JSONObject(fileItem.getString(StandardCharsets.UTF_8));
+				
+				final Map<String, Integer> sourceIDsByUUID = new HashMap<String, Integer>();
+				restoreAccounts(request, user, sqlSession, sourceIDsByUUID);
+				restoreCategories(request, user, sqlSession, sourceIDsByUUID);
+				restoreEntries(request, user, sqlSession, sourceIDsByUUID);
+				restoreTransactions(request, user, sqlSession, sourceIDsByUUID);
+				restoreScheduledTransactions(request, user, sqlSession, sourceIDsByUUID);
+				
+				DataUpdater.updateBalances(user, sqlSession);
+				
+				sqlSession.commit();
+				final JSONObject result = new JSONObject();
+				result.put("success", true);
+				return new JsonRepresentation(result);
+			}
 			}
 			
 			throw new ResourceException(Status.CLIENT_ERROR_BAD_REQUEST);

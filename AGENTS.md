@@ -115,12 +115,13 @@ Add new tests in the matching location: `test/backend/*.test.mjs` for API covera
 
 For every bug that is fixed, do not fix-and-pray. Follow this order every time:
 
-1. Check PostgreSQL is running (see above), then start the server (see Run).
-2. **Recreate the bug with the live server** — drive the real flow over HTTP with the shared test account (or a throwaway account that is deleted after the test): log in, enable encryption, create data, trigger the failing operation — and capture the failure (HTTP status + response body, plus the server log at `/tmp/buddilive.log`).
-3. Make the fix in the source, then recompile (see Compile) and restart the server.
-4. **Verify the resolution** — re-run the exact same scenario against the fixed server and confirm the failure is gone: HTTP 200 + expected data, encrypted fields decrypting correctly, and the DB state (e.g. the re-encrypted `encryption_key`).
-5. Stop the server (see above). This is part of the default process, not optional.
-6. Commit with a short description of what changed (see Commit messages). Do not commit changes to `WebContent/WEB-INF/classes/config.properties`.
+1. **Write a failing test first.** Before touching any source, add a regression test that reproduces the bug — in the matching location (`test/backend/*.test.mjs` for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage) — then run it and verify it fails for the right reason (the bug, not a harness error). A fix without a failing-then-passing test is not done.
+2. Check PostgreSQL is running (see above), then start the server (see Run).
+3. **Recreate the bug with the live server** — drive the real flow over HTTP with the shared test account (or a throwaway account that is deleted after the test): log in, enable encryption, create data, trigger the failing operation — and capture the failure (HTTP status + response body, plus the server log at `/tmp/buddilive.log`).
+4. Make the fix in the source, then recompile (see Compile) and restart the server.
+5. **Verify the resolution** — first re-run the regression test from step 1 and confirm it now passes, then re-run the exact same scenario against the fixed server: HTTP 200 + expected data, encrypted fields decrypting correctly, and the DB state (e.g. the re-encrypted `encryption_key`).
+6. Stop the server (see above). This is part of the default process, not optional.
+7. Commit with a short description of what changed (see Commit messages). Do not commit changes to `WebContent/WEB-INF/classes/config.properties`.
 
 ## Commit messages
 
