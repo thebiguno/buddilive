@@ -96,6 +96,47 @@ Use the shared test account for all testing instead of real accounts:
 - Additional throwaway accounts may be created for specific scenarios (e.g. a fresh user for a bug repro), but they must be deleted after the test — remove the row from `users`; the foreign keys cascade to `sources`, `entries`, `splits`, `transactions`, `scheduledtransactions`, `scheduledsplits`, `user_activations`, and `user_totp_backups`.
 - 2FA is not enabled on this account. If it is ever enabled, store the 2FA secret in `AGENTS-SECRETS.md` (not in git) and update that file.
 
+## UI verification via screenshots (live server)
+
+For any React UI change (theming, layout, new views), verify visually against the running app — not just the unit tests. The harness lives in `scripts/screenshot/` (uses the system Chrome via puppeteer-core; run `npm install` there once — no browser download).
+
+Workflow:
+
+1. Start the server (see Run above; PostgreSQL check first). Rebuild the UI after any React source change — the server serves the built bundle from `WebContent/buddilive-react/`:
+
+   ```sh
+   npm --prefix WebContent/react-ui run build
+   ```
+
+2. Capture a screenshot (logs in with the shared test account automatically, handles the cookie-consent dialog, and a persistent Chrome profile in `/tmp/buddi-chrome-profile` keeps the session across runs):
+
+   ```sh
+   export BUDDI_TEST_PASSWORD=$(grep -A1 "Password" AGENTS-SECRETS.md | grep -o '`[^`]*`' | tr -d '`' | head -1)
+   cd scripts/screenshot
+   node shot.mjs /tmp/buddi-shot.png dark            # theme: light|dark, size: x-small..x-large
+   node shot.mjs /tmp/buddi-shot.png dark normal --steps='[{"click":"Reports","wait":500},{"click":"Budget vs Actual"},{"click":"OK","wait":2000}]'
+   node shot.mjs /tmp/buddi-shot.png dark --fresh    # drop cookies first so server-side flags (e.g. premium) are re-read
+   ```
+
+   `--steps` is applied after the theme reload: `{"click":text}` (clicks the deepest visible element whose trimmed text starts with `text` — tabs and menu items are plain divs, not buttons), `{"sleep":ms}`, `{"key":"Escape"}`. On login failure it saves `/tmp/buddi-login-fail.png` for debugging. **Read the PNGs back** to verify — do not assume a screenshot is correct from the exit code.
+
+3. Seed demo data if the account is empty (charts/reports render nothing without data) — `node seed-demo-data.mjs` creates checking/savings/credit-card accounts, categories, a few months of transactions, and December budgets via the data API. Run it once per fresh account — re-running creates duplicate accounts/categories/transactions.
+
+4. Premium features (all reports) are granted directly in the DB — `users.premium` is `char(1)` `'Y'`/`'N'` and usernames are stored as `SHA-256:1::…` hashes, so find the row by id, not email:
+
+   ```sh
+   /Applications/Postgres.app/Contents/Versions/18/bin/psql -h localhost -U buddilive -d buddilive \
+     -c "SELECT id, email, premium FROM users;" -c "UPDATE users SET premium='Y' WHERE id=<id>;"
+   ```
+
+Gotchas learned the hard way:
+
+- The built CSS/JS have fixed URLs (`assets/index.css`), so Chrome's HTTP cache will serve a stale bundle after a rebuild. `shot.mjs` calls `page.setCacheEnabled(false)` — keep it; `Network.setCacheDisabled` via CDP does **not** work here.
+- Theme/size are applied by setting `localStorage` `buddilive.theme` / `buddilive.size` then reloading, so the pre-paint bootstrap runs with them.
+- The login page is server-rendered (never loads React); the User ID input has **no `type` attribute**, so select inputs by DOM type (`i.type === 'text'`), never by CSS attribute selector, and submit with Enter.
+- Report menu item labels come from `i18n*.properties` overrides and may differ from the `t()` fallbacks in the code — check the rendered menu before scripting `--steps` clicks.
+- Stop the server when done (see above).
+
 ## Testing (backend + frontend)
 
 `npm test` runs the whole suite (backend then frontend; both always run, so a failure in one half cannot mask the other — see `scripts/run-tests.mjs`). `npm run test:backend` and `npm run test:frontend` run the halves separately. Requires Node >= 22.12 (vitest 5).

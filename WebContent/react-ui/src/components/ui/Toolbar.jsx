@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Check } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 export function Toolbar({ children, className }) {
@@ -95,6 +95,7 @@ export function ToolbarMenu({ icon, label, items, disabled }) {
               >
                 {item.icon && <span className="w-4 flex-shrink-0">{item.icon}</span>}
                 <span>{item.label}</span>
+                {item.checked && <Check size={12} className="ml-auto flex-shrink-0" />}
               </button>
             );
           })}

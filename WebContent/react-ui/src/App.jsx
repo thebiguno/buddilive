@@ -23,11 +23,12 @@ import { TopPayeesBySpendReport, CategoryDrillDownReport, ProjectedBalanceReport
 import { ReportInfoButton } from './components/reports/ReportInfo';
 import { Input } from './components/ui/Input';
 import { api } from './lib/api';
+import { THEMES, SIZES, getTheme, getSize, setTheme, setSize, getSidebarWidth, persistSidebarWidth, clampSidebarWidth } from './lib/viewSettings';
 import {
   BarChart2, PlusCircle, Edit2, Trash2, RefreshCw,
   Lock, Award, LogOut, Settings, Clock, Download,
   Upload, FileText, HelpCircle, DollarSign, UserX, Key,
-  Table2, PieChart, TrendingUp, LineChart
+  Table2, PieChart, TrendingUp, LineChart, Eye
 } from 'lucide-react';
 
 // Tab IDs for built-in tabs
@@ -46,7 +47,7 @@ const BUDGET_PERIODS = [
 
 function AccountsTabLayout({ selectedAccount, setSelectedAccount, setSelectedTransaction, selectedTransaction, refreshTransactions, refreshAccounts, refreshDescriptions, setConfirmDialog, showError, onAdd, onEdit, onDelete }) {
   const { t } = useApp();
-  const [sidebarWidth, setSidebarWidth] = useState(288);
+  const [sidebarWidth, setSidebarWidth] = useState(() => getSidebarWidth());
   const dragging = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
@@ -64,13 +65,15 @@ function AccountsTabLayout({ selectedAccount, setSelectedAccount, setSelectedTra
     dragging.current = true;
     startX.current = e.clientX;
     startWidth.current = sidebarWidth;
+    let lastWidth = sidebarWidth;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
     function onMouseMove(e) {
       if (!dragging.current) return;
       const delta = e.clientX - startX.current;
-      setSidebarWidth(Math.max(150, Math.min(600, startWidth.current + delta)));
+      lastWidth = clampSidebarWidth(startWidth.current + delta);
+      setSidebarWidth(lastWidth);
     }
     function onMouseUp() {
       dragging.current = false;
@@ -78,6 +81,7 @@ function AccountsTabLayout({ selectedAccount, setSelectedAccount, setSelectedTra
       document.body.style.userSelect = '';
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
+      persistSidebarWidth(lastWidth);
     }
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
@@ -202,6 +206,8 @@ function BuddiApp({ userConfig }) {
   const [alertDialog, setAlertDialog] = useState(null);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [viewTheme, setViewTheme] = useState(() => getTheme());
+  const [viewSize, setViewSize] = useState(() => getSize());
 
   const [budgetPeriodTabs, setBudgetPeriodTabs] = useState(BUDGET_PERIODS);
 
@@ -562,6 +568,14 @@ function BuddiApp({ userConfig }) {
 
   const donateUrl = 'https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=YSF44FWNVSMSN&source=url';
 
+  const viewMenuItems = [
+    { label: t('THEME', 'Theme'), header: true },
+    ...THEMES.map(theme => ({ label: t(theme.key, theme.text), checked: viewTheme === theme.value, onClick: () => { setTheme(theme.value); setViewTheme(theme.value); } })),
+    '-',
+    { label: t('SIZE', 'Size'), header: true },
+    ...SIZES.map(size => ({ label: t(size.key, size.text), checked: viewSize === size.value, onClick: () => { setSize(size.value); setViewSize(size.value); } })),
+  ];
+
   const systemMenuItems = [
     { label: t('CHANGE_PASSWORD', 'Change Password'), icon: <Key size={12} />, onClick: () => setChangePasswordOpen(true) },
     { label: t('PREFERENCES', 'Preferences'), icon: <Settings size={12} />, onClick: () => setPreferencesOpen(true) },
@@ -723,6 +737,11 @@ function BuddiApp({ userConfig }) {
           icon={<BarChart2 size={13} />}
           label={t('REPORTS', 'Reports')}
           items={reportsMenuItems}
+        />
+        <ToolbarMenu
+          icon={<Eye size={13} />}
+          label={t('VIEW', 'View')}
+          items={viewMenuItems}
         />
         <ToolbarMenu
           icon={<Settings size={13} />}

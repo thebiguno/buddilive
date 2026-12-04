@@ -1,0 +1,9 @@
+{
+  "name": "buddilive-screenshot-tools",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only screenshot harness for verifying the React UI against a live server. Install with: npm install (uses the system Chrome, no Puppeteer download).",
+  "dependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
+}

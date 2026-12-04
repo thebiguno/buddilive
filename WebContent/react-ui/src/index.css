@@ -1,36 +1,44 @@
 @import "tailwindcss";
 
+/* Dark mode is driven by data-theme="dark" on <html> (see lib/viewSettings.js) */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 * {
-  box-sizing: border-box;
+	box-sizing: border-box;
+}
+
+html {
+	font-size: 13px;
 }
 
 html, body, #root {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-  font-size: 13px;
-  background: #e8e8e8;
-  color: #333;
+	height: 100%;
+	margin: 0;
+	padding: 0;
+	font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+	background: #e8e8e8;
+	color: #333;
 }
 
-/* AG Grid overrides to match ExtJS gray theme feel */
+/* AG Grid overrides to match ExtJS gray theme feel.
+   Font size and row/header heights are rem-based so they scale with the
+   View > Size setting (root font-size multiplier). */
 .ag-theme-alpine {
-  --ag-font-size: 13px;
-  --ag-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --ag-header-background-color: #d0d0d0;
-  --ag-header-foreground-color: #333;
-  --ag-odd-row-background-color: #f5f5f5;
-  --ag-row-hover-color: #dde8f5;
-  --ag-selected-row-background-color: #b8d0f0;
-  --ag-border-color: #c0c0c0;
-  --ag-cell-horizontal-padding: 6px;
-  --ag-row-height: 22px;
-  --ag-header-height: 26px;
+	--ag-font-size: 0.8125rem;
+	--ag-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+	--ag-header-background-color: #d0d0d0;
+	--ag-header-foreground-color: #333;
+	--ag-odd-row-background-color: #f5f5f5;
+	--ag-row-hover-color: #dde8f5;
+	--ag-selected-row-background-color: #b8d0f0;
+	--ag-border-color: #c0c0c0;
+	--ag-cell-horizontal-padding: 6px;
+	--ag-row-height: 1.375rem;
+	--ag-header-height: 1.625rem;
 }
 
 .ag-theme-alpine .ag-row-odd {
-  background-color: #f5f5f5;
+	background-color: #f5f5f5;
 }
 
 /* Scrollbar styling */
@@ -38,3 +46,161 @@ html, body, #root {
 ::-webkit-scrollbar-track { background: #f0f0f0; }
 ::-webkit-scrollbar-thumb { background: #aaa; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #888; }
+
+/* ========================================================================
+   Dark theme (View > Theme > Dark)
+   ------------------------------------------------------------------------
+   A central remap layer: Tailwind utilities live in cascade layers, so these
+   unlayered [data-theme="dark"] rules win without touching component JSX.
+   Palette: neutral zinc surfaces (GitHub-dark inspired):
+     base #1e1e1e · panel #262626 · alt panel #2d2d2d · raised #323232
+     borders #353535/#3f3f3f/#4a4a4a · text #e4e4e7 · muted #8f8f98
+   Categorical chart colors and accent buttons (blue/red/green) are kept.
+   ======================================================================== */
+
+/* Base surfaces */
+[data-theme="dark"],
+[data-theme="dark"] body,
+[data-theme="dark"] #root {
+	background: #1e1e1e;
+	color: #e4e4e7;
+}
+
+/* Scrollbars */
+[data-theme="dark"] ::-webkit-scrollbar-track { background: #262626; }
+[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #4a4a4a; }
+[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #5a5a5a; }
+
+/* Backgrounds */
+[data-theme="dark"] .bg-white { background-color: #262626; }
+[data-theme="dark"] .bg-gray-50,
+[data-theme="dark"] .bg-gray-100,
+[data-theme="dark"] .bg-\[\#f5f5f5\],
+[data-theme="dark"] .bg-\[\#f0f0f0\],
+[data-theme="dark"] .bg-\[\#f8f8f8\],
+[data-theme="dark"] .bg-\[\#e8e8e8\] { background-color: #2d2d2d; }
+[data-theme="dark"] .bg-gray-200,
+[data-theme="dark"] .bg-\[\#e2e2e2\],
+[data-theme="dark"] .bg-\[\#d8d8d8\],
+[data-theme="dark"] .bg-\[\#d0d0d0\],
+[data-theme="dark"] .bg-\[\#c8c8c8\] { background-color: #323232; }
+[data-theme="dark"] .bg-\[\#b8d0f0\] { background-color: #2e4a68; }
+/* The selected account row uses the important variant !bg-[#b8d0f0]; important
+   utilities inside @layer utilities beat unlayered important declarations
+   (layer order inverts for !important), so this override must live in the
+   utilities layer itself, where its higher specificity then wins. */
+@layer utilities {
+	[data-theme="dark"] .\!bg-\[\#b8d0f0\] { background-color: #2e4a68 !important; }
+}
+[data-theme="dark"] .bg-blue-50,
+[data-theme="dark"] .hover\:bg-blue-50:hover { background-color: rgba(96, 165, 250, 0.15); }
+[data-theme="dark"] .bg-blue-100 { background-color: #1e3a5f; }
+[data-theme="dark"] .bg-amber-50 { background-color: rgba(251, 191, 36, 0.12); }
+[data-theme="dark"] .hover\:bg-gray-50:hover { background-color: rgba(255, 255, 255, 0.05); }
+[data-theme="dark"] .hover\:bg-gray-100:hover { background-color: rgba(255, 255, 255, 0.08); }
+[data-theme="dark"] .hover\:bg-gray-200:hover { background-color: rgba(255, 255, 255, 0.12); }
+[data-theme="dark"] .hover\:bg-\[\#e0e0e0\]:hover { background-color: #3a3a3a; }
+[data-theme="dark"] .hover\:bg-\[\#e2e2e2\]:hover { background-color: #3a3a3a; }
+[data-theme="dark"] .hover\:bg-\[\#e8e8e8\]:hover { background-color: #3a3a3a; }
+
+/* Toolbar / menu-button hover & open states (white/60 overlays must not stay light) */
+[data-theme="dark"] .hover\:bg-white\/60:hover { background-color: rgba(255, 255, 255, 0.10); }
+[data-theme="dark"] .bg-white\/60 { background-color: rgba(255, 255, 255, 0.12); }
+[data-theme="dark"] .active\:bg-gray-200:active { background-color: rgba(255, 255, 255, 0.16); }
+
+/* Full-screen loading/mask overlays (bg-white/60-90) become dark glass */
+[data-theme="dark"] .bg-white\/65 { background-color: rgba(30, 30, 30, 0.75); }
+[data-theme="dark"] .bg-white\/70 { background-color: rgba(30, 30, 30, 0.75); }
+[data-theme="dark"] .bg-white\/90 { background-color: rgba(38, 38, 38, 0.92); }
+
+/* Gradients: override the gradient stop custom properties so the compiled
+   bg-gradient-to-* utilities recolor without extra classes. */
+[data-theme="dark"] .from-\[\#f5f5f5\] { --tw-gradient-from: #2d2d2d; }
+[data-theme="dark"] .from-\[\#eaeaea\] { --tw-gradient-from: #2c2c2c; }
+[data-theme="dark"] .from-\[\#e8e8e8\] { --tw-gradient-from: #2b2b2b; }
+[data-theme="dark"] .from-\[\#e0e0e0\] { --tw-gradient-from: #292929; }
+[data-theme="dark"] .from-\[\#d8d8d8\] { --tw-gradient-from: #292929; }
+[data-theme="dark"] .to-\[\#e0e0e0\] { --tw-gradient-to: #252525; }
+[data-theme="dark"] .to-\[\#d0d0d0\] { --tw-gradient-to: #222222; }
+[data-theme="dark"] .to-\[\#c8c8c8\] { --tw-gradient-to: #1e1e1e; }
+[data-theme="dark"] .to-\[\#b8b8b8\] { --tw-gradient-to: #1b1b1b; }
+
+/* Text */
+[data-theme="dark"] .text-gray-700,
+[data-theme="dark"] .text-gray-800,
+[data-theme="dark"] .text-gray-900,
+[data-theme="dark"] .text-neutral-800 { color: #e4e4e7; }
+[data-theme="dark"] .text-gray-600 { color: #c9c9cf; }
+[data-theme="dark"] .text-gray-500 { color: #a1a1aa; }
+[data-theme="dark"] .text-gray-400 { color: #8f8f98; }
+[data-theme="dark"] .hover\:text-gray-600:hover,
+[data-theme="dark"] .hover\:text-gray-700:hover,
+[data-theme="dark"] .hover\:text-gray-800:hover { color: #ffffff; }
+[data-theme="dark"] .hover\:text-gray-400:hover { color: #c9c9cf; }
+[data-theme="dark"] .text-amber-700 { color: #fbbf24; }
+[data-theme="dark"] .text-amber-800 { color: #fcd34d; }
+[data-theme="dark"] .text-red-600,
+[data-theme="dark"] .text-red-700,
+[data-theme="dark"] .text-red-800 { color: #f87171; }
+[data-theme="dark"] .text-blue-600,
+[data-theme="dark"] .text-blue-700 { color: #93c5fd; }
+[data-theme="dark"] .text-yellow-600 { color: #facc15; }
+
+/* Negative amounts arrive from the backend as an inline color:#dd2222
+   (FormatUtil.HTML_RED). Inline styles beat classes, so lighten them in dark
+   mode via an !important override matching both the hex and the rgb() form
+   the browser serializes into the style attribute. */
+[data-theme="dark"] [style*="#dd2222" i],
+[data-theme="dark"] [style*="221, 34, 34"] { color: #e57474 !important; }
+
+/* Borders */
+[data-theme="dark"] .border-gray-100,
+[data-theme="dark"] .border-gray-200 { border-color: #353535; }
+[data-theme="dark"] .border-gray-300 { border-color: #3f3f3f; }
+[data-theme="dark"] .border-gray-400 { border-color: #4a4a4a; }
+[data-theme="dark"] .hover\:border-gray-400:hover { border-color: #5a5a5a; }
+[data-theme="dark"] .border-amber-300 { border-color: #8a6d1f; }
+[data-theme="dark"] .border-red-300 { border-color: #8b3a3a; }
+
+/* AG Grid dark overrides (keep the alpine theme, recolor via its variables) */
+[data-theme="dark"] .ag-theme-alpine {
+	--ag-background-color: #262626;
+	--ag-header-background-color: #2d2d2d;
+	--ag-header-foreground-color: #e4e4e7;
+	--ag-odd-row-background-color: #2a2a2a;
+	--ag-row-hover-color: #333c48;
+	--ag-selected-row-background-color: #2e4a68;
+	--ag-border-color: #3f3f3f;
+	--ag-foreground-color: #e4e4e7;
+	--ag-data-color: #e4e4e7;
+}
+[data-theme="dark"] .ag-theme-alpine .ag-row-odd {
+	background-color: #2a2a2a;
+}
+[data-theme="dark"] .ag-theme-alpine .ag-header-cell-text {
+	color: #e4e4e7;
+}
+
+/* Recharts: categorical series colors stay; recolor the chrome. The default
+   tooltip uses inline styles, so !important is required to win. */
+[data-theme="dark"] .recharts-cartesian-grid line {
+	stroke: #3d3d3d;
+}
+[data-theme="dark"] .recharts-cartesian-axis-tick-value,
+[data-theme="dark"] .recharts-text,
+[data-theme="dark"] .recharts-legend-item-text {
+	fill: #a1a1aa;
+}
+[data-theme="dark"] .recharts-reference-line line {
+	stroke: #6b7280;
+}
+[data-theme="dark"] .recharts-default-tooltip {
+	background: #2d2d2d !important;
+	border: 1px solid #3f3f3f !important;
+}
+[data-theme="dark"] .recharts-tooltip-label {
+	color: #e4e4e7 !important;
+}
+[data-theme="dark"] .recharts-tooltip-item {
+	color: #c9c9cf !important;
+}

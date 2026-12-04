@@ -7,3 +7,5 @@
 /WebContent/buddilive-react/
 
 /AGENTS-SECRETS.md
+/scripts/screenshot/node_modules/
+/scripts/screenshot/package-lock.json

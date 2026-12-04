@@ -57,6 +57,24 @@
 			<#if user.premium>,"premiumTooltip": "${translation("PREMIUM_TOOLTIP")?json_string}"</#if>
 			};
 		</script>
+		<script type="text/javascript">
+			// Apply the user's View settings (theme + UI size, stored in localStorage)
+			// before first paint so there is no flash. Keep in sync with
+			// src/lib/viewSettings.js in react-ui. The logged-out (login) branch below
+			// is intentionally not themed — it never loads the React bundle.
+			(function () {
+				try {
+					if (localStorage.getItem('buddilive.theme') === 'dark') {
+						document.documentElement.setAttribute('data-theme', 'dark');
+					}
+					var sizes = { 'x-small': 11, 'small': 12, 'normal': 13, 'large': 15, 'x-large': 17 };
+					var size = sizes[localStorage.getItem('buddilive.size')];
+					if (size) {
+						document.documentElement.style.fontSize = size + 'px';
+					}
+				} catch (e) { }
+			})();
+		</script>
 		<link rel="stylesheet" href="buddilive-react/assets/index.css" />
 		<script type="module" src="buddilive-react/assets/index.js"></script>
 <#else>

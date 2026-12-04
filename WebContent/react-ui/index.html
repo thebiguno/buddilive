@@ -5,6 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <title>Buddi Live</title>
+    <script type="text/javascript">
+      // Apply the user's View settings (theme + UI size, stored in localStorage)
+      // before first paint so there is no flash. Keep in sync with
+      // src/lib/viewSettings.js in the react-ui sources.
+      (function () {
+        try {
+          if (localStorage.getItem('buddilive.theme') === 'dark') {
+            document.documentElement.setAttribute('data-theme', 'dark');
+          }
+          var sizes = { 'x-small': 11, 'small': 12, 'normal': 13, 'large': 15, 'x-large': 17 };
+          var size = sizes[localStorage.getItem('buddilive.size')];
+          if (size) {
+            document.documentElement.style.fontSize = size + 'px';
+          }
+        } catch (e) { }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
