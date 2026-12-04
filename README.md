@@ -13,6 +13,25 @@ The local server uses `WebContent/WEB-INF/classes/config.properties` and listens
 http://localhost:8686/buddilive/. Configure the local database there before running.
 See `doc/README PostgreSQL.txt` for PostgreSQL setup. Local configuration files are ignored by Git.
 
+### Data-key wrapper rollout
+
+Buddi writes new password-wrapped data keys with PBKDF2-HMAC-SHA256 (600,000
+iterations) and AES-GCM. A legacy wrapper is upgraded on the first fully
+authenticated read that needs the data key. Existing financial records keep
+their data key and ciphertext.
+
+For a staged deployment, set `encryption.keyWrapper.writeV2=false` in
+`config.properties` until all instances can read the new format. Then remove
+the setting or set it to `true`. Once a wrapper has been upgraded, older
+Buddi builds cannot open it. Changing a password on the new build preserves
+the new format even with migration disabled.
+
+Browser sessions and their 15-minute idle data-key cache are local to the
+Buddi instance. A restart requires a fresh sign-in. Use sticky routing if
+running multiple instances. The login password verifier still uses the legacy
+hashing scheme. Upgrading it is a separate step in protecting leaked databases
+and should avoid adding a costly hash check to every authenticated request.
+
 In Eclipse, select JDK 21 or newer, refresh the project after pulling library
 changes, then use **Project → Clean** before launching `BuddiLiveStandalone`.
 The embedded server now uses Jetty 12 with Jakarta Servlet 6.

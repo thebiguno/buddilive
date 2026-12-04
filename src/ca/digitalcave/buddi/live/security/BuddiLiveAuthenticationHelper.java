@@ -20,6 +20,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.mail.EmailException;
 import org.apache.commons.mail.HtmlEmail;
 import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.exceptions.PersistenceException;
 import org.restlet.data.ChallengeResponse;
 import org.restlet.data.Form;
 import org.restlet.data.Status;
@@ -56,6 +57,58 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 	
 	public BuddiApplication getApplication() {
 		return application;
+	}
+
+	public void changePassword(SqlSession sql, User user, String currentPassword, String newPassword)
+			throws CryptoException {
+		final String credentials = user.getSecretString();
+		final String wrapper = user.getEncryptionKey();
+		if (!DefaultHash.verify(credentials, currentPassword)) {
+			throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation().getString("INCORRECT_PASSWORD"));
+		}
+		if (!application.getPasswordChecker().isValid("", newPassword)) {
+			throw new ResourceException(Status.CLIENT_ERROR_BAD_REQUEST, LocaleUtil.getTranslation().getString("PASSWORD_CHECK_FAILED"));
+		}
+		final String nextWrapper;
+		if (wrapper != null) {
+			final SecretKey key = DataKeyWrapper.unwrap(currentPassword, wrapper);
+			nextWrapper = application.wrapDataKey(newPassword, key, wrapper);
+		}
+		else {
+			nextWrapper = null;
+		}
+		final String nextCredentials = getHash().generate(newPassword);
+		if (sql.getMapper(Users.class).updateUserKeyState(user.getId(), credentials, wrapper,
+				nextCredentials, nextWrapper) != 1) {
+			throw new ResourceException(Status.CLIENT_ERROR_CONFLICT, "Account credentials changed. Please sign in again.");
+		}
+	}
+
+	String migrateDataKey(User user, String wrapper, SecretKey key) {
+		if (!application.writesVersionedDataKeys()) {
+			return wrapper;
+		}
+		try {
+			final String upgraded = DataKeyWrapper.wrap(user.getPlaintextSecret(), key);
+			try (SqlSession sql = application.getSqlSessionFactory().openSession()) {
+				if (sql.getMapper(Users.class).updateUserKeyState(user.getId(), user.getSecretString(),
+						wrapper, null, upgraded) != 1) {
+					throw new ResourceException(Status.CLIENT_ERROR_CONFLICT, "Account encryption changed. Please retry.");
+				}
+				sql.commit();
+			}
+			return upgraded;
+		}
+		catch (CryptoException | PersistenceException e) {
+			Logger.getLogger(getClass().getName()).log(Level.WARNING, "Could not migrate the data key", e);
+			return wrapper;
+		}
+		catch (ResourceException e) {
+			if (!Status.SERVER_ERROR_SERVICE_UNAVAILABLE.equals(e.getStatus())) {
+				throw e;
+			}
+			return wrapper;
+		}
 	}
 
 	//******************* Authentication / User Section *******************//
@@ -117,8 +170,13 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 			if (legacy){
 				final SqlSession sql2 = application.getSqlSessionFactory().openSession();
 				try {
-					sql2.getMapper(Users.class).updateUserSecret(user, getHash().generate(secret));
+					final String upgraded = getHash().generate(secret);
+					if (sql2.getMapper(Users.class).updateUserKeyState(user.getId(), storedSecret, user.getEncryptionKey(),
+							upgraded, user.getEncryptionKey()) != 1) {
+						return null;
+					}
 					sql2.commit();
+					user.setSecretString(upgraded);
 				}
 				catch (Exception e){
 					sql2.rollback(true);
@@ -282,10 +340,11 @@ public class BuddiLiveAuthenticationHelper extends AuthenticationHelper {
 		final SqlSession sqlSession = application.getSqlSessionFactory().openSession();
 		try {
 			final User user = sqlSession.getMapper(Users.class).selectUserByActivationKey(activationKey);
-			if (user == null) {
+			if (user == null || user.isEncrypted()) {
 				throw new DatabaseException("Activation key is not valid");
 			}
-			final Integer count = sqlSession.getMapper(Users.class).updateUserSecret(user, hashedPassword);
+			final int count = sqlSession.getMapper(Users.class).updateUserKeyState(user.getId(), user.getSecretString(), null,
+					hashedPassword, null);
 			if (count != 1) {
 				throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
 			}

@@ -3,7 +3,6 @@ package ca.digitalcave.buddi.live.db;
 import org.apache.ibatis.annotations.Param;
 
 import ca.digitalcave.buddi.live.model.User;
-import ca.digitalcave.moss.restlet.model.AuthUser;
 
 
 public interface Users {
@@ -17,8 +16,9 @@ public interface Users {
 	
 	public int updateUserLoginTime(@Param("user") User user);
 	public int updateUser(@Param("user") User user);
-	public int updateUserEncryptionKey(@Param("user") User user);
-	public int updateUserSecret(@Param("user") AuthUser user, @Param("hashedSecret") String hashedSecret);
+	public int updateUserKeyState(@Param("userId") int userId,
+			@Param("expectedCredentials") String expectedCredentials, @Param("expectedWrapper") String expectedWrapper,
+			@Param("newCredentials") String newCredentials, @Param("newWrapper") String newWrapper);
 	public int updateUserEncryptionVersion(@Param("user") User user, @Param("encryptionVersion") int encryptionVersion);
 	public int updateUserPremium(@Param("user") User user, @Param("premium") String premium);
 	public int updateUserTotpSecret(@Param("user") User user, @Param("totpSecret") String totpSecret);

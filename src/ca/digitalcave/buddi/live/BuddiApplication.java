@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
+import javax.crypto.SecretKey;
 import javax.mail.internet.AddressException;
 import javax.mail.internet.InternetAddress;
 
@@ -79,13 +80,15 @@ import ca.digitalcave.buddi.live.resource.data.BackupResource;
 import ca.digitalcave.buddi.live.resource.data.ExportResource;
 import ca.digitalcave.buddi.live.resource.data.RestoreResource;
 import ca.digitalcave.buddi.live.security.BuddiLiveAuthenticationHelper;
+import ca.digitalcave.buddi.live.security.BuddiSessionFilter;
 import ca.digitalcave.buddi.live.security.BuddiVerifier;
+import ca.digitalcave.buddi.live.security.DataKeyWrapper;
 import ca.digitalcave.buddi.live.service.BuddiStatusService;
 import ca.digitalcave.moss.crypto.Crypto;
 import ca.digitalcave.moss.crypto.Crypto.Algorithm;
+import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.crypto.ObfuscateUtil;
 import ca.digitalcave.moss.restlet.CookieAuthenticator;
-import ca.digitalcave.moss.restlet.plugin.AuthenticationHelper;
 import ca.digitalcave.moss.restlet.plugin.ExtraFieldsDirective;
 import ca.digitalcave.moss.restlet.router.AuthenticationRouter;
 import ca.digitalcave.moss.restlet.util.PasswordChecker;
@@ -104,7 +107,8 @@ public class BuddiApplication extends Application{
 	private Properties systemProperties = new Properties();
 	private PasswordChecker passwordChecker = new PasswordChecker().setHistoryEnforced(false);
 	private Crypto crypto = new Crypto().setAlgorithm(Algorithm.AES_256).setSaltLength(32).setKeyIterations(1);
-	private AuthenticationHelper authenticationHelper;
+	private BuddiLiveAuthenticationHelper authenticationHelper;
+	private BuddiSessionFilter sessions;
 	private final ExecutorService emailExecutor = Executors.newFixedThreadPool(2);
 
 	public ExecutorService getEmailExecutor() {
@@ -378,13 +382,18 @@ public class BuddiApplication extends Application{
 				}
 			}
 		};
-		privacyLogFilter.setNext(encoder);
+		sessions = new BuddiSessionFilter(getContext(), authenticationHelper.getCookieName());
+		sessions.setNext(encoder);
+		privacyLogFilter.setNext(sessions);
 
 		return privacyLogFilter;
 	}
 
 	@Override
 	public synchronized void stop() throws Exception {
+		if (sessions != null) {
+			sessions.close();
+		}
 		ds.close();
 
 		// Give c3p0's Resource Destroyer thread time to finish closing connections
@@ -438,8 +447,27 @@ public class BuddiApplication extends Application{
 	public Crypto getCrypto() {
 		return crypto;
 	}
-	public AuthenticationHelper getAuthenticationHelper() {
+	public BuddiLiveAuthenticationHelper getAuthenticationHelper() {
 		return authenticationHelper;
+	}
+
+	public boolean writesVersionedDataKeys() {
+		return Boolean.parseBoolean(getConfigProperties().getProperty("encryption.keyWrapper.writeV2", "true"));
+	}
+
+	public String wrapDataKey(String password, SecretKey key, String previousWrapper) throws CryptoException {
+		if (writesVersionedDataKeys() || (previousWrapper != null && !DataKeyWrapper.isLegacy(previousWrapper))) {
+			return DataKeyWrapper.wrap(password, key);
+		}
+		return getCrypto().encrypt(password, Crypto.encodeSecretKey(key));
+	}
+
+	public void invalidateDataKeys(int userId) {
+		sessions.invalidateKeys(userId);
+	}
+
+	public void revokeSessions(int userId) {
+		sessions.revokeUser(userId);
 	}
 
 	public HtmlEmail getEmail(String from, String replyTo, String to) throws EmailException, AddressException {

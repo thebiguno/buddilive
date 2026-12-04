@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="ca.digitalcave.buddi.live.db.Users">
-	<cache readOnly="true"/>
-	
 	<resultMap type="ca.digitalcave.buddi.live.model.User" id="User">
 		<id column="id" property="id"/>
 		<result column="identifier" property="identifier"/>
@@ -143,7 +141,6 @@
 	<update id="updateUser">
 		UPDATE users
 		SET
-			<if test="user.secretString != null">credentials = #{user.secretString},</if>
 			email = #{user.email,jdbcType=VARCHAR},
 			locale = #{user.locale,javaType=java.util.Locale},
 			currency = #{user.currency,javaType=java.util.Currency},
@@ -152,14 +149,6 @@
 			use_two_factor = <choose><when test="user.twoFactorRequired == true">'Y'</when><otherwise>'N'</otherwise></choose>,
 			modified = CURRENT_TIMESTAMP
 		WHERE identifier = #{user.identifier}
-	</update>
-	
-	<update id="updateUserSecret">
-		UPDATE users
-		SET
-			credentials = #{hashedSecret},
-			modified = CURRENT_TIMESTAMP
-		WHERE id = #{user.id}
 	</update>
 	
 	<update id="updateUserTotpSecret">
@@ -177,12 +166,15 @@
 		WHERE identifier = #{user.identifier}
 	</update>
 	
-	<update id="updateUserEncryptionKey">
+	<update id="updateUserKeyState">
 		UPDATE users
 		SET
-			encryption_key = #{user.encryptionKey,jdbcType=VARCHAR},
+			encryption_key = #{newWrapper,jdbcType=VARCHAR},
+			<if test="newCredentials != null">credentials = #{newCredentials},</if>
 			modified = CURRENT_TIMESTAMP
-		WHERE identifier = #{user.identifier}
+		WHERE id = #{userId}
+			AND credentials = #{expectedCredentials}
+			AND encryption_key IS NOT DISTINCT FROM #{expectedWrapper,jdbcType=VARCHAR}
 	</update>
 
 	<update id="updateUserEncryptionVersion">

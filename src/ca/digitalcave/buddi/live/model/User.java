@@ -12,7 +12,7 @@ import javax.crypto.SecretKey;
 
 import org.apache.commons.lang3.StringUtils;
 
-import ca.digitalcave.moss.crypto.Crypto;
+import ca.digitalcave.buddi.live.security.DataKeyWrapper;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.restlet.model.AuthUser;
 
@@ -22,8 +22,13 @@ public class User extends AuthUser {
 	private String plaintextIdentifier;	//Not persisted, injected by BuddiVerifier
 	private String plaintextSecret;	//Not persisted, injected by BuddiVerifier
 	private String encryptionKey;
-//	private String decryptedEncryptionKey;	//Not persisted, injected by BuddiVerifier; deprecated.  Once all users are off of encryption version 1, we can delete this.
-	private SecretKey decryptedSecretKey;	//Not persisted, injected by BuddiVerifier
+	private transient SecretKey decryptedSecretKey;
+	private transient DataKeyAccess dataKeyAccess;
+
+	@FunctionalInterface
+	public interface DataKeyAccess {
+		SecretKey unlock(User user) throws CryptoException;
+	}
 	private String uuid;
 	private Boolean premium = false;
 	private Locale locale;
@@ -64,18 +69,19 @@ public class User extends AuthUser {
 	}
 	public void setEncryptionKey(String encryptionKey) {
 		this.encryptionKey = encryptionKey;
-//		decryptedEncryptionKey = null;
 		decryptedSecretKey = null;
 	}
-//	public String getDecryptedEncryptionKey() throws CryptoException {
-//		if (decryptedEncryptionKey == null && isEncrypted()) {
-//			decryptedEncryptionKey = Crypto.decrypt(plaintextSecret, encryptionKey);
-//		}
-//		return decryptedEncryptionKey;
-//	}
+	public void setDataKeyAccess(DataKeyAccess dataKeyAccess) {
+		this.dataKeyAccess = dataKeyAccess;
+	}
+	public void setDecryptedSecretKey(SecretKey key) {
+		this.decryptedSecretKey = key;
+	}
 	public SecretKey getDecryptedSecretKey() throws CryptoException {
-		if (decryptedSecretKey == null && isEncrypted()){
-			decryptedSecretKey = Crypto.recoverSecretKey(Crypto.decrypt(plaintextSecret, encryptionKey));
+		if (decryptedSecretKey == null && isEncrypted()) {
+			decryptedSecretKey = dataKeyAccess == null
+					? DataKeyWrapper.unwrap(plaintextSecret, encryptionKey)
+					: dataKeyAccess.unlock(this);
 		}
 		return decryptedSecretKey;
 	}

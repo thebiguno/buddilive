@@ -366,11 +366,15 @@ public class DataUpdater {
 		
 		final String password = user.getPlaintextSecret();
 		final SecretKey key = application.getCrypto().generateSecretKey();
-		user.setEncryptionKey(application.getCrypto().encrypt(password, Crypto.encodeSecretKey(key)));
-		
-		int count = sqlSession.getMapper(Users.class).updateUserEncryptionKey(user);
-		if (count != 1) throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
-		
+		final String wrapped = application.wrapDataKey(password, key, null);
+		final int count = sqlSession.getMapper(Users.class).updateUserKeyState(user.getId(),
+				user.getSecretString(), null, null, wrapped);
+		if (count != 1) {
+			throw new DatabaseException("Account encryption changed. Please retry.");
+		}
+		user.setEncryptionKey(wrapped);
+		user.setDecryptedSecretKey(key);
+
 		for (Account a : sqlSession.getMapper(Sources.class).selectAccounts(user)) {
 			a.setName(application.getCrypto().encrypt(key, a.getName()));
 			a.setAccountType(application.getCrypto().encrypt(key, a.getAccountType()));
@@ -420,9 +424,12 @@ public class DataUpdater {
 		if (!user.isEncrypted()) throw new DatabaseException("This account is not encrypted");
 		
 		final SecretKey key = user.getDecryptedSecretKey();
+		final int count = sqlSession.getMapper(Users.class).updateUserKeyState(user.getId(),
+				user.getSecretString(), user.getEncryptionKey(), null, null);
+		if (count != 1) {
+			throw new DatabaseException("Account encryption changed. Please retry.");
+		}
 		user.setEncryptionKey(null);
-		int count = sqlSession.getMapper(Users.class).updateUserEncryptionKey(user);
-		if (count != 1) throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
 
 		for (Account a : sqlSession.getMapper(Sources.class).selectAccounts(user)) {
 			a.setName(Crypto.decrypt(key, a.getName()));

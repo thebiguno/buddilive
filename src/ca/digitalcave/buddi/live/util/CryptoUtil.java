@@ -1,6 +1,7 @@
 package ca.digitalcave.buddi.live.util;
 
 import java.math.BigDecimal;
+import javax.crypto.SecretKey;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -24,8 +25,9 @@ public class CryptoUtil {
 	
 	public static String decryptWrapper(String value, User user) throws CryptoException {
 		if (StringUtils.isNotBlank(value) && user.isEncrypted()){
+			final SecretKey key = user.getDecryptedSecretKey();
 			try {
-				return Crypto.decrypt(user.getDecryptedSecretKey(), value);
+				return Crypto.decrypt(key, value);
 			}
 			catch (CryptoException e){
 				//Especially when upgrading from previous encryption versions, there are some times

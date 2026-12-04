@@ -5,12 +5,15 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
 import {
     authedFetch,
     checkPostgres,
     cleanupAll,
+    cookieFrom,
     generateEmail,
     generatePassword,
+    generateTotp,
     identifierHash,
     insertAccount,
     insertCategory,
@@ -144,7 +147,7 @@ describe('authentication', () => {
 
         // Encryption key should be stored now.
         const keyAfterEnable = psqlQuery(`SELECT encryption_key FROM users WHERE id = ${u.user.id};`).trim();
-        assert.ok(keyAfterEnable.length > 0, 'expected an encryption key after enabling encryption');
+        assert.match(keyAfterEnable, /^buddi-key-v2:600000:/, 'enabling encryption must use the new key wrapper');
 
         // Existing data should still read back (decrypted) with the current session.
         const preChangeAccounts = await authedFetch(`${u.baseUrl}data/accounts.json`, u.cookie);
@@ -154,22 +157,28 @@ describe('authentication', () => {
             .find((n) => n.nodeType === 'account' && n.name === 'Test Checking');
         assert.ok(preChangeAccount, `account not readable after encryption: ${JSON.stringify(preChangeBody)}`);
 
-        // Change the password — the fix re-encrypts the encryption key.
-        const newPassword = generatePassword();
-        const changeRes = await authedFetch(`${u.baseUrl}data/userpreferences`, u.cookie, {
-            method: 'POST',
-            json: {
-                action: 'changePassword',
-                currentPassword: u.password,
-                newPassword,
-            },
-        });
-        const changeBody = await changeRes.json().catch(() => ({}));
-        assert.equal(changeRes.status, 200, `changePassword failed: HTTP ${changeRes.status} ${JSON.stringify(changeBody)}`);
-        assert.equal(changeBody.success, true);
+        // Concurrent changes through the current and legacy routes must agree on
+        // one winning credential and wrapper.
+        const otherSession = await login(u.baseUrl, u.email, u.password);
+        assert.equal(otherSession.body.success, true);
+        const updates = [
+            { route: 'userpreferences', action: 'changePassword', cookie: u.cookie, password: `Aa1-${generatePassword()}` },
+            { route: 'changepassword', action: 'update', cookie: otherSession.cookie, password: `Aa1-${generatePassword()}` },
+        ];
+        const outcomes = await Promise.all(updates.map(async (update) => {
+            const response = await authedFetch(`${u.baseUrl}data/${update.route}`, update.cookie, {
+                method: 'POST',
+                json: { action: update.action, currentPassword: u.password, newPassword: update.password },
+            });
+            return { ...update, status: response.status, body: await response.json().catch(() => ({})) };
+        }));
+        const successes = outcomes.filter((outcome) => outcome.status === 200 && outcome.body.success);
+        assert.equal(successes.length, 1, `expected exactly one password change, got HTTP ${outcomes.map((outcome) => outcome.status)}`);
+        const [{ password: newPassword }] = successes;
 
         // The encryption key must have changed (re-encrypted with the new password).
         const keyAfterChange = psqlQuery(`SELECT encryption_key FROM users WHERE id = ${u.user.id};`).trim();
+        assert.match(keyAfterChange, /^buddi-key-v2:600000:/, 'password changes must use the new key wrapper');
         assert.notEqual(keyAfterChange, keyAfterEnable, 'encryption key was not re-encrypted on password change');
 
         // Fresh login with the NEW password must work and read the data back.
@@ -199,5 +208,71 @@ describe('authentication', () => {
         assert.ok(freshScheduledRow, `scheduled transaction not readable after password change: ${JSON.stringify(freshScheduledBody)}`);
         assert.equal(freshScheduledRow.name, 'Test Scheduled');
         assert.equal(freshScheduledRow.splits[0].memo, 'Test scheduled memo');
+    });
+
+    it('revokes the authenticated session on logout', async () => {
+        const u = await newUser(ctx);
+        const account = await insertAccount(u);
+        assert.ok(account.id);
+        const response = await authedFetch(`${u.baseUrl}authentication/logout`, u.cookie, { redirect: 'manual' });
+        assert.equal(response.status, 303);
+        const afterLogout = await authedFetch(`${u.baseUrl}data/accounts.json`, u.cookie);
+        assert.equal(afterLogout.status, 401);
+    });
+
+    it('migrates a legacy key on encrypted data access and preserves the records', async () => {
+        const u = await newUser(ctx);
+        await insertAccount(u);
+        const update = await authedFetch(`${u.baseUrl}data/userpreferences`, u.cookie, {
+            method: 'POST',
+            json: { action: 'update', encrypt: true, encryptPassword: u.password },
+        });
+        assert.equal(update.status, 200);
+        const selectKey = `SELECT encryption_key FROM users WHERE id = ${u.user.id};`;
+        const wrapper = psqlQuery(selectKey).trim();
+        const [version, rounds, salt, nonce, ciphertext] = wrapper.split(':');
+        let legacy = wrapper;
+        if (version === 'buddi-key-v2') {
+            const encrypted = Buffer.from(ciphertext, 'base64');
+            const key = pbkdf2Sync(u.password, Buffer.from(salt, 'base64'), Number(rounds), 32, 'sha256');
+            const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(nonce, 'base64'));
+            decipher.setAAD(Buffer.from(`${version}:${rounds}`));
+            decipher.setAuthTag(encrypted.subarray(-16));
+            const dataKey = Buffer.concat([decipher.update(encrypted.subarray(0, -16)), decipher.final()]);
+            const legacySalt = randomBytes(32);
+            const iv = randomBytes(16);
+            const cipher = createCipheriv('aes-256-cbc', pbkdf2Sync(u.password, legacySalt, 1, 32, 'sha1'), iv);
+            const encoded = Buffer.concat([cipher.update(`AES:${dataKey.toString('base64')}`), cipher.final()]);
+            legacy = ['1', '1', legacySalt.toString('base64'), iv.toString('base64'), encoded.toString('base64')].join(':');
+            psqlQuery(`UPDATE users SET encryption_key = '${legacy}' WHERE id = ${u.user.id};`);
+        }
+        const secret = 'JBSWY3DPEHPK3PXP'; // TOTP fixture for this throwaway user
+        psqlQuery(`UPDATE users SET use_two_factor = 'Y', totp_secret = '${secret}' WHERE id = ${u.user.id};`);
+        const passwordStep = await login(u.baseUrl, u.email, u.password);
+        assert.equal(passwordStep.status, 200);
+        assert.equal(psqlQuery(selectKey).trim(), legacy, 'login alone should leave lazy migration for a data request');
+        assert.ok(passwordStep.cookie, 'expected a partial session');
+        const partialRead = await authedFetch(`${u.baseUrl}data/accounts.json`, passwordStep.cookie);
+        assert.notEqual(partialRead.status, 200);
+        assert.equal(psqlQuery(selectKey).trim(), legacy, 'a session pending 2FA must leave the legacy key untouched');
+        const totpStep = await authedFetch(`${u.baseUrl}authentication/totpToken`, passwordStep.cookie, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ totpToken: generateTotp(secret) }),
+        });
+        assert.equal(totpStep.status, 200);
+        assert.equal((await totpStep.json()).next, 'totpBackupCodesNeeded');
+        const authenticatedCookie = cookieFrom(totpStep);
+        assert.ok(authenticatedCookie);
+        assert.notEqual(authenticatedCookie, passwordStep.cookie, 'finishing 2FA must rotate the session');
+        u.cookie = authenticatedCookie;
+
+        const reads = await Promise.all(Array.from({ length: 4 }, () =>
+            authedFetch(`${u.baseUrl}data/accounts.json`, authenticatedCookie)));
+        for (const response of reads) {
+            assert.equal(response.status, 200);
+            assert.match(await response.text(), /Test Checking/);
+        }
+        assert.match(psqlQuery(selectKey).trim(), /^buddi-key-v2:600000:/);
     });
 });

@@ -3,8 +3,6 @@ package ca.digitalcave.buddi.live.resource.buddilive;
 import java.io.IOException;
 import java.util.Currency;
 
-import javax.crypto.SecretKey;
-
 import org.apache.commons.lang3.LocaleUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.session.SqlSession;
@@ -28,10 +26,8 @@ import ca.digitalcave.buddi.live.db.util.DataUpdater;
 import ca.digitalcave.buddi.live.db.util.DatabaseException;
 import ca.digitalcave.buddi.live.model.User;
 import ca.digitalcave.buddi.live.util.LocaleUtil;
-import ca.digitalcave.moss.crypto.Crypto;
 import ca.digitalcave.moss.crypto.Crypto.CryptoException;
 import ca.digitalcave.moss.crypto.DefaultHash;
-import ca.digitalcave.moss.restlet.plugin.AuthenticationHelper;
 import ca.digitalcave.moss.restlet.CookieAuthenticator;
 
 public class UserPreferencesResource extends ServerResource {
@@ -72,6 +68,8 @@ public class UserPreferencesResource extends ServerResource {
 		try {
 			final JSONObject json = new JSONObject(entity.getText());
 			final String action = json.optString("action");
+			boolean invalidateKeys = false;
+			boolean revokeSessions = false;
 			
 			if ("update".equals(action)){
 				final boolean encrypt = json.optBoolean("encrypt", false);
@@ -85,8 +83,13 @@ public class UserPreferencesResource extends ServerResource {
 						throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation(getRequest()).getString(translationKey));
 					}
 
-					if (user.isEncrypted()) DataUpdater.turnOffEncryption(user, sqlSession);
-					else DataUpdater.turnOnEncryption(user, sqlSession);
+					if (user.isEncrypted()) {
+						DataUpdater.turnOffEncryption(user, sqlSession);
+					}
+					else {
+						DataUpdater.turnOnEncryption(user, sqlSession);
+					}
+					invalidateKeys = true;
 				}
 
 				//Disabling two factor requires password confirmation.
@@ -122,20 +125,9 @@ public class UserPreferencesResource extends ServerResource {
 				sqlSession.getMapper(Users.class).deleteUnusedBackupCodes(user);
 			}
 			else if ("changePassword".equals(action)){
-				final AuthenticationHelper authenticationHelper = application.getAuthenticationHelper();
-				final String currentPassword = json.getString("currentPassword");
-				final String newPassword = json.getString("newPassword");
-				if (!DefaultHash.verify(user.getSecretString(), currentPassword)) throw new ResourceException(Status.CLIENT_ERROR_FORBIDDEN, LocaleUtil.getTranslation(getRequest()).getString("INCORRECT_PASSWORD"));
-				//If the user's data is encrypted, capture the encryption key (still decryptable with the current password) so it can be re-encrypted with the new password below.
-				final SecretKey encryptionKey = user.isEncrypted() ? user.getDecryptedSecretKey() : null;
-				final String hashedSecret = authenticationHelper.getHash().generate(newPassword);
-				int count = sqlSession.getMapper(Users.class).updateUserSecret(user, hashedSecret);
-				if (count != 1) throw new DatabaseException(String.format("Update failed; expected 1 row, returned %s", count));
-				if (encryptionKey != null){
-					user.setEncryptionKey(application.getCrypto().encrypt(newPassword, Crypto.encodeSecretKey(encryptionKey)));
-					count = sqlSession.getMapper(Users.class).updateUserEncryptionKey(user);
-					if (count != 1) throw new DatabaseException(String.format("Encryption key update failed; expected 1 row, returned %s", count));
-				}
+				application.getAuthenticationHelper().changePassword(sqlSession, user,
+						json.getString("currentPassword"), json.getString("newPassword"));
+				revokeSessions = true;
 			}
 			else if ("delete".equals(action)){
 				//Everything in the system will cascade from sources, transactions, and users
@@ -143,12 +135,19 @@ public class UserPreferencesResource extends ServerResource {
 				sqlSession.getMapper(ScheduledTransactions.class).deleteAllScheduledTransactions(user);
 				sqlSession.getMapper(Sources.class).deleteAllSources(user);
 				sqlSession.getMapper(Users.class).deleteUser(user);
+				revokeSessions = true;
 			}
 			else {
 				throw new ResourceException(Status.CLIENT_ERROR_BAD_REQUEST, LocaleUtil.getTranslation(getRequest()).getString("ACTION_PARAMETER_MUST_BE_SPECIFIED"));
 			}
 			
 			sqlSession.commit();
+			if (revokeSessions) {
+				application.revokeSessions(user.getId());
+			}
+			else if (invalidateKeys) {
+				application.invalidateDataKeys(user.getId());
+			}
 			final JSONObject result = new JSONObject();
 			result.put("success", true);
 			return new JsonRepresentation(result);
