@@ -1,11 +1,16 @@
-// Layout check for the Preferences dialog. Measures the real rendered layout in
-// Chrome (jsdom has no layout engine, so a vitest test cannot catch overflow) and
-// fails when a control sticks out of the dialog.
+// Rendered-page checks for Buddi Live. jsdom has no layout engine and no real
+// computed styles, so layout and theme questions are answered by measuring the
+// actual page in Chrome.
+//
+// Checks:
+//   1. The account/transaction splitter is a dark surface in dark mode (and stays
+//      light in light mode) - it used to be a glaring white stripe in dark mode.
+//   2. The Preferences dialog contains its controls (nothing overflows the dialog).
 //
 // Usage:
 //   npm run test:layout      (or: node layout-check.mjs from scripts/screenshot)
 // Requires the app to be running on localhost:8686 and BUDDI_TEST_PASSWORD to be set.
-// Exits non-zero on failure, and writes /tmp/buddi-layout-check.png.
+// Exits non-zero on failure.
 import puppeteer from 'puppeteer-core';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -55,8 +60,83 @@ try {
   if (!(await page.evaluate(() => !!document.getElementById('root')))) {
     throw new Error('Login failed; is the app running and BUDDI_TEST_PASSWORD set?');
   }
+  await page.waitForNetworkIdle().catch(() => {});
 
-  // Open System -> Preferences.
+  const originalTheme = await page.evaluate(() => localStorage.getItem('buddilive.theme'));
+
+  const setTheme = async (theme) => {
+    await page.evaluate((t) => {
+      if (t) { localStorage.setItem('buddilive.theme', t); }
+      else { localStorage.removeItem('buddilive.theme'); }
+    }, theme);
+    // The pre-paint bootstrap reads the theme from localStorage on load.
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => !!document.getElementById('root'), { timeout: 15000 });
+    await sleep(800);
+  };
+
+  // Relative luminance of the splitter, as actually computed by Chrome.
+  const measureDivider = () => page.evaluate(() => {
+    const dividers = [...document.querySelectorAll('.cursor-col-resize')];
+    if (dividers.length !== 1) {
+      return { error: `expected exactly 1 splitter, found ${dividers.length}` };
+    }
+    const el = dividers[0];
+    const bg = getComputedStyle(el).backgroundColor;
+    const rect = el.getBoundingClientRect();
+    // Tailwind v4 reports colours as oklch(), and canvas fillStyle serializes it
+    // back unchanged, so the only reliable way to get sRGB is to paint a pixel
+    // and read it back.
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 1, 1);
+    const pixel = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    const rgb = pixel;
+    const normalized = `rgb(${pixel[0]}, ${pixel[1]}, ${pixel[2]})`;
+    if (rgb.length !== 3 || rgb.some(v => Number.isNaN(v))) {
+      return { error: `could not resolve the splitter colour from ${bg}` };
+    }
+    // WCAG relative luminance.
+    const channel = (c) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    const luminance = 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+    const theme = document.documentElement.getAttribute('data-theme') || '(unset)';
+    return { bg, normalized, rgb, luminance, width: rect.width, height: rect.height, theme };
+  });
+
+  console.log('Splitter (account list / transaction view) colour:');
+  await setTheme('light');
+  const light = await measureDivider();
+  console.log(`  light  theme=${light.theme} background=${light.bg} -> ${light.normalized} luminance=${light.luminance.toFixed(3)} size=${light.width.toFixed(2)}x${light.height.toFixed(0)}`);
+  await setTheme('dark');
+  const dark = await measureDivider();
+  console.log(`  dark   theme=${dark.theme} background=${dark.bg} -> ${dark.normalized} luminance=${dark.luminance.toFixed(3)} size=${dark.width.toFixed(2)}x${dark.height.toFixed(0)}`);
+
+  // In dark mode the splitter must be a dark surface, not a bright stripe, but it
+  // still has to be visible against the #1e1e1e base and the #262626 panels.
+  check('splitter is dark in dark mode', dark.luminance <= 0.20,
+    `luminance ${dark.luminance.toFixed(3)} (${dark.bg}); a bright stripe is >= 0.6`);
+  const panelChannelSpread = Math.max(...dark.rgb.map((c, i) => Math.abs(c - [0x26, 0x26, 0x26][i])));
+  const baseChannelSpread = Math.max(...dark.rgb.map((c, i) => Math.abs(c - [0x1e, 0x1e, 0x1e][i])));
+  check('splitter is still visible against the dark background',
+    Math.max(panelChannelSpread, baseChannelSpread) >= 8,
+    `closest to the panel/base by ${Math.max(panelChannelSpread, baseChannelSpread)}/255`);
+  check('splitter is unchanged in light mode', light.luminance > 0.6,
+    `luminance ${light.luminance.toFixed(3)} (${light.bg})`);
+
+  await page.screenshot({ path: '/tmp/buddi-layout-check.png' });
+  console.log('  screenshot        /tmp/buddi-layout-check.png (dark mode)');
+
+  // Put the theme back the way it was before opening the dialog checks.
+  await setTheme(originalTheme);
+
+  // ---------------------------------------------------------------- Preferences
   const clickText = async (text) => {
     const clicked = await page.evaluate((t) => {
       const re = new RegExp('^' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -98,7 +178,7 @@ try {
     // options (the locale list is by far the longest one) if the label is not
     // spelled "Locale" in the current UI language.
     let select = selects.find(s => /locale/i.test(labelOf(s))) || null;
-    let byLabel = !!select;
+    const byLabel = !!select;
     if (!select) {
       select = selects.reduce((best, s) => (!best || s.options.length > best.options.length) ? s : best, null);
     }
@@ -108,20 +188,16 @@ try {
     const rect = select.getBoundingClientRect();
     const helpRect = help ? help.getBoundingClientRect() : null;
 
-    // How much room the option text needs, measured with the select's own font.
     const style = getComputedStyle(select);
     const ctx = document.createElement('canvas').getContext('2d');
     ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const pad = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-    const texts = [...select.options].map(o => o.textContent.trim());
     const selected = select.options[select.selectedIndex];
-    const longestText = texts.reduce((a, b) => (b.length > a.length ? b : a), '');
-
     const overhang = (r) => Math.max(0, r.right - dialogRect.right);
 
     // Robustness: even the longest locale name must not push the row out of the
     // dialog. It may be clipped, but nothing may overflow.
-    let longest;
+    let longest = null;
     if (select.options.length > 0) {
       const longestOption = [...select.options].reduce(
         (a, o) => (o.textContent.trim().length > a.textContent.trim().length ? o : a), select.options[0]);
@@ -129,11 +205,12 @@ try {
       select.value = longestOption.value;
       select.dispatchEvent(new Event('change', { bubbles: true }));
       const r = select.getBoundingClientRect();
+      const helpNow = row ? row.querySelector('button[title]') : null;
       longest = {
         text: longestOption.textContent.trim(),
         width: r.width,
         overhang: overhang(r),
-        helpOverhang: helpRect ? Math.max(0, (row.querySelector('button[title]') || help).getBoundingClientRect().right - dialogRect.right) : 0,
+        helpOverhang: helpNow ? overhang(helpNow.getBoundingClientRect()) : 0,
       };
       select.value = previous;
       select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -142,7 +219,7 @@ try {
     return {
       dialogWidth: dialogRect.width,
       rowLabel: labelOf(select),
-      foundByLabel: byLabel,
+      byLabel,
       optionCount: select.options.length,
       selectCount: selects.length,
       selectWidth: rect.width,
@@ -157,14 +234,14 @@ try {
 
   console.log('Preferences dialog layout:');
   console.log(`  dialog width      ${measure.dialogWidth.toFixed(0)}px`);
-  console.log(`  row               "${measure.rowLabel}"${measure.foundByLabel ? '' : ' (matched by widest select, not label)'}`);
+  console.log(`  row               "${measure.rowLabel}"${measure.byLabel ? '' : ' (matched by widest select, not label)'}`);
   console.log(`  locale select     ${measure.selectWidth.toFixed(0)}px for ${measure.optionCount} options (of ${measure.selectCount} selects)`);
   console.log(`  selected value    "${measure.selectedText}" needs ${measure.selectedTextRoom.toFixed(0)}px of ${measure.selectRoom}px`);
   if (measure.longest) {
-    console.log(`  longest value     "${measure.longest.text}" needs ${(measure.longest.width).toFixed(0)}px`);
+    console.log(`  longest value     "${measure.longest.text}" needs ${measure.longest.width.toFixed(0)}px`);
   }
 
-  if (!measure.foundByLabel) {
+  if (!measure.byLabel) {
     check('the locale row was found by its label', false, 'fell back to the widest select');
   }
   check('locale select fits inside the dialog',
@@ -184,15 +261,15 @@ try {
       `"${measure.longest.text}" - select sticks ${measure.longest.overhang.toFixed(0)}px, help ${measure.longest.helpOverhang.toFixed(0)}px`);
   }
 
-  await page.screenshot({ path: '/tmp/buddi-layout-check.png' });
-  console.log('  screenshot        /tmp/buddi-layout-check.png');
+  await page.screenshot({ path: '/tmp/buddi-layout-check-prefs.png' });
+  console.log('  screenshot        /tmp/buddi-layout-check-prefs.png');
 }
 finally {
   await browser.close();
 }
 
 if (failures.length > 0) {
-  console.error(`\n${failures.length} layout check(s) failed: ${failures.join('; ')}`);
+  console.error(`\n${failures.length} check(s) failed: ${failures.join('; ')}`);
   process.exit(1);
 }
-console.log('\nAll layout checks passed.');
+console.log('\nAll rendered-page checks passed.');

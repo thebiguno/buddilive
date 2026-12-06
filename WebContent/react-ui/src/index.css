@@ -84,6 +84,11 @@ html, body, #root {
 [data-theme="dark"] .bg-\[\#d8d8d8\],
 [data-theme="dark"] .bg-\[\#d0d0d0\],
 [data-theme="dark"] .bg-\[\#c8c8c8\] { background-color: #323232; }
+/* gray-300 is the account/transaction splitter (and the disabled split-row
+   button).  It is a light divider in light mode, so it needs a dark-surface
+   equivalent; #4a4a4a matches the scrollbar thumb, the other drag handle in the
+   UI, and stays visible against both the #1e1e1e base and the #262626 panels. */
+[data-theme="dark"] .bg-gray-300 { background-color: #4a4a4a; }
 [data-theme="dark"] .bg-\[\#b8d0f0\] { background-color: #2e4a68; }
 /* The selected account row uses the important variant !bg-[#b8d0f0]; important
    utilities inside @layer utilities beat unlayered important declarations

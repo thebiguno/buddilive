@@ -160,7 +160,14 @@ Throwaway users are recorded in `build/test-state-<file>.json` (gitignored) as t
 
 Add new tests in the matching location: `test/backend/*.test.mjs` for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage. The server log for backend tests is written to `build/test-server.log`.
 
-**Layout** (`scripts/screenshot/layout-check.mjs`, `npm run test:layout`): jsdom has no layout engine, so a vitest test cannot see overflow — layout/CSS changes are verified by measuring the real rendered page in Chrome. `npm run test:layout` logs in, opens System → Preferences, and exits non-zero when a control sticks out of the dialog, when a row's help button falls outside it, or when the selected value would be clipped; it also re-measures with the longest option selected, so an unusually long value cannot regress the layout. It writes `/tmp/buddi-layout-check.png`. Unlike the other two it is **not** part of `npm test`, because it needs a running server (see Run), a rebuilt UI (`npm --prefix WebContent/react-ui run build`), the system Chrome, and `BUDDI_TEST_PASSWORD` — run it by hand for any dialog or layout change.
+**Layout & theme** (`scripts/screenshot/layout-check.mjs`, `npm run test:layout`): jsdom has no layout engine and no real computed styles, so layout and colour questions are answered by measuring the real rendered page in Chrome. It logs in, then:
+
+- measures the account/transaction splitter in **both** themes and fails when it is a bright stripe in dark mode or when it changes in light mode (the dark palette remaps utility classes one by one, so a class that is not listed silently stays light — see `index.css`);
+- opens System → Preferences and fails when a control sticks out of the dialog, when a row's help button falls outside it, or when the selected value would be clipped; it also re-measures with the longest option selected, so an unusually long value cannot regress the layout.
+
+It writes `/tmp/buddi-layout-check.png` (dark mode) and `/tmp/buddi-layout-check-prefs.png`, and restores the theme it found. Unlike the other two it is **not** part of `npm test`, because it needs a running server (see Run), a rebuilt UI (`npm --prefix WebContent/react-ui run build`), the system Chrome, and `BUDDI_TEST_PASSWORD` — run it by hand for any dialog, layout, or theme change. Add new rendered-page checks to the same script rather than starting a second one.
+
+When measuring colours, note that Tailwind v4 reports them as `oklch()` and canvas `fillStyle` serializes that back unchanged; paint a 1x1 pixel and `getImageData` to get real sRGB.
 
 ## Test cases are required for every change
 
