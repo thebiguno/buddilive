@@ -35,6 +35,7 @@ public class User extends AuthUser {
 	private Boolean showCleared;
 	private Boolean showReconciled;
 	private Boolean showDeleted;
+	private Boolean autoCopyBudget;
 	private Date created;
 	private Date modified;
 
@@ -180,6 +181,16 @@ public class User extends AuthUser {
 	}
 	public void setShowDeleted(boolean showDeleted) {
 		this.showDeleted = showDeleted;
+	}
+	/**
+	 * When true, budgeted amounts are copied forward into periods which have no budget set,
+	 * at login time.  Off by default.
+	 */
+	public boolean isAutoCopyBudget() {
+		return autoCopyBudget != null && autoCopyBudget;
+	}
+	public void setAutoCopyBudget(boolean autoCopyBudget) {
+		this.autoCopyBudget = autoCopyBudget;
 	}
 	public boolean isShowReconciled() {
 		return showReconciled;

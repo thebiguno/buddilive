@@ -45,6 +45,10 @@ const PREFERENCE_HELP = {
     titleKey: 'SHOW_DELETED',
     bodyKey: 'HELP_SHOW_DELETED',
   },
+  autoCopyBudget: {
+    titleKey: 'AUTO_COPY_BUDGET',
+    bodyKey: 'HELP_AUTO_COPY_BUDGET',
+  },
 };
 
 export function PreferencesEditor({ open, onClose }) {
@@ -58,6 +62,7 @@ export function PreferencesEditor({ open, onClose }) {
   const [currency, setCurrency] = useState('');
   const [dateFormat, setDateFormat] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
+  const [autoCopyBudget, setAutoCopyBudget] = useState(false);
   const [locales, setLocales] = useState([]);
   const [currencies, setCurrencies] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -86,6 +91,7 @@ export function PreferencesEditor({ open, onClose }) {
       setCurrency(prefs.currency || '');
       setDateFormat(prefs.dateFormat || '');
       setShowDeleted(prefs.showDeleted || false);
+      setAutoCopyBudget(prefs.autoCopyBudget || false);
       setLocales(loc?.data || []);
       setCurrencies(cur?.data || []);
     }).catch(showError).finally(() => setLoading(false));
@@ -109,6 +115,7 @@ export function PreferencesEditor({ open, onClose }) {
         currency,
         dateFormat,
         showDeleted,
+        autoCopyBudget,
       });
       onClose();
       window.location.reload();
@@ -262,6 +269,12 @@ export function PreferencesEditor({ open, onClose }) {
               <label className="flex items-center gap-2 text-xs cursor-pointer">
                 <input type="checkbox" checked={showDeleted} onChange={e => setShowDeleted(e.target.checked)} />
                 {t('SHOW_DELETED', 'Show Deleted Accounts and Budget Categories')}
+              </label>
+            </FormRow>
+            <FormRow label="" onHelp={() => setHelpKey('autoCopyBudget')}>
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <input type="checkbox" checked={autoCopyBudget} onChange={e => setAutoCopyBudget(e.target.checked)} />
+                {t('AUTO_COPY_BUDGET', 'Automatically Copy Budgeted Amounts to Next Period')}
               </label>
             </FormRow>
           </div>

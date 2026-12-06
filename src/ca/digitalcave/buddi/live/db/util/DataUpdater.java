@@ -23,6 +23,7 @@ import ca.digitalcave.buddi.live.db.Transactions;
 import ca.digitalcave.buddi.live.db.Users;
 import ca.digitalcave.buddi.live.model.Account;
 import ca.digitalcave.buddi.live.model.Category;
+import ca.digitalcave.buddi.live.model.CategoryPeriod.CategoryPeriods;
 import ca.digitalcave.buddi.live.model.Entry;
 import ca.digitalcave.buddi.live.model.ScheduledTransaction;
 import ca.digitalcave.buddi.live.model.ScheduledTransaction.ScheduleFrequency;
@@ -573,5 +574,115 @@ public class DataUpdater {
 		sqlSession.getMapper(Users.class).updateUserEncryptionVersion(user, 2);
 		
 		updateBalances(user, sqlSession);
+	}
+
+	/**
+	 * The maximum number of periods the automatic budget copy will look back for, or fill
+	 * forward, for a single category.  This is a safety net against a runaway loop or an
+	 * absurd number of empty periods; no reasonable set of budgets spans this many periods.
+	 */
+	private static final int MAX_AUTO_COPY_PERIODS = 120;
+
+	/**
+	 * Copies budgeted amounts forward into the periods which have no budget of their own, so
+	 * that a user who forgets to copy the previous period's amounts does not end up with empty
+	 * periods (and therefore misleading reports).
+	 *
+	 * For each budget category, we walk back from the current period until we find the most
+	 * recent period which has at least one non-zero amount, then copy that amount forward,
+	 * period by period, until we reach the current period.  Only periods with no entry at all
+	 * are filled in; a period the user has already set (even to zero) is left alone, so an
+	 * amount the user deliberately cleared is never resurrected.
+	 *
+	 * This method includes an argument to specify what the current date is, so it can be run
+	 * for a date other than today.
+	 *
+	 * Returns the number of budget entries which were added.
+	 */
+	public static int copyBudgetedAmountsForward(User user, SqlSession sqlSession, Date userDate) throws CryptoException, DatabaseException {
+		final Date referenceDate = DateUtil.getStartOfDay(userDate);
+
+		//Work out the period type of every budget category we may copy for.  Accounts and
+		//deleted categories have no budget of their own to copy forward.
+		final Map<Integer, CategoryPeriods> periodTypes = new HashMap<Integer, CategoryPeriods>();
+		for (Category category : sqlSession.getMapper(Sources.class).selectCategories(user)){
+			if (category.isDeleted() || StringUtils.isBlank(category.getPeriodType())){
+				continue;
+			}
+			periodTypes.put(category.getId(), CategoryPeriods.valueOf(category.getPeriodType()));
+		}
+		if (periodTypes.isEmpty()){
+			return 0;
+		}
+
+		//Load every entry once.  They are keyed by the start date of the period they fall in,
+		//because that is how the budget views address them.
+		final Map<Integer, Map<Date, Entry>> entriesByCategory = new HashMap<Integer, Map<Date, Entry>>();
+		for (Entry entry : sqlSession.getMapper(Entries.class).selectEntries(user)){
+			final CategoryPeriods period = periodTypes.get(entry.getCategoryId());
+			if (period == null){
+				continue;
+			}
+			final Date periodStartDate = period.getStartOfBudgetPeriod(entry.getDate());
+			entriesByCategory.computeIfAbsent(entry.getCategoryId(), key -> new HashMap<Date, Entry>()).put(periodStartDate, entry);
+		}
+
+		final Entries entries = sqlSession.getMapper(Entries.class);
+		int copied = 0;
+		for (Map.Entry<Integer, CategoryPeriods> categoryPeriod : periodTypes.entrySet()){
+			final Integer categoryId = categoryPeriod.getKey();
+			final CategoryPeriods period = categoryPeriod.getValue();
+			final Map<Date, Entry> categoryEntries = entriesByCategory.get(categoryId);
+			if (categoryEntries == null){
+				//This category has never been budgeted, so there is nothing to copy forward.
+				continue;
+			}
+
+			final Date currentStartDate = period.getStartOfBudgetPeriod(referenceDate);
+
+			//Walk back until we find the most recent period which has a budgeted amount.
+			BigDecimal sourceAmount = null;
+			Date sourceStartDate = null;
+			for (int back = 0; back < MAX_AUTO_COPY_PERIODS; back++){
+				final Date candidateStartDate = period.getBudgetPeriodOffset(currentStartDate, -back);
+				final Entry entry = categoryEntries.get(candidateStartDate);
+				if (entry == null){
+					continue;
+				}
+				final BigDecimal amount = CryptoUtil.decryptBudgetAmount(entry.getAmount(), user);
+				if (amount.signum() != 0){
+					sourceStartDate = candidateStartDate;
+					sourceAmount = amount;
+					break;
+				}
+			}
+			if (sourceStartDate == null){
+				continue;
+			}
+
+			//Copy that amount forward into every period after the source which has no entry of
+			//its own.  Periods the user has already set are left alone.
+			for (int forward = 1; forward < MAX_AUTO_COPY_PERIODS; forward++){
+				final Date targetStartDate = period.getBudgetPeriodOffset(sourceStartDate, forward);
+				if (targetStartDate.after(currentStartDate)){
+					break;
+				}
+				if (categoryEntries.containsKey(targetStartDate)){
+					continue;
+				}
+
+				final Entry newEntry = new Entry();
+				newEntry.setCategoryId(categoryId);
+				newEntry.setDate(targetStartDate);
+				newEntry.setAmount(sourceAmount.toPlainString());
+				ConstraintsChecker.checkInsertEntry(newEntry, user, sqlSession);
+				final int count = entries.insertEntry(user, newEntry);
+				if (count != 1){
+					throw new DatabaseException(String.format("Budget copy failed; expected 1 row, returned %s", count));
+				}
+				copied++;
+			}
+		}
+		return copied;
 	}
 }

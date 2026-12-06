@@ -50,6 +50,7 @@ public class UserPreferencesResource extends ServerResource {
 			result.put("useTwoFactor", user.isTwoFactorRequired());
 			//result.put("currencyAfter", user.isCurrencyAfter());
 			result.put("showDeleted", user.isShowDeleted());
+			result.put("autoCopyBudget", user.isAutoCopyBudget());
 //			result.put("showCleared", user.isShowCleared());
 //			result.put("showReconciled", user.isShowReconciled());
 			result.put("success", true);
@@ -104,6 +105,7 @@ public class UserPreferencesResource extends ServerResource {
 				user.setTwoFactorRequired(useTwoFactor);
 				//user.setCurrencyAfter(json.optBoolean("currencyAfter", false));
 				user.setShowDeleted(json.optBoolean("showDeleted", true));
+				user.setAutoCopyBudget(json.optBoolean("autoCopyBudget", false));
 				//user.setShowCleared(json.optBoolean("showCleared", false));
 				//user.setShowReconciled(json.optBoolean("showReconciled", false));
 				

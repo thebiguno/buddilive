@@ -314,4 +314,11 @@
 		<createIndex tableName="login_sessions" indexName="ix_login_sessions_previous"><column name="previous_hash"/></createIndex>
 		<createIndex tableName="login_sessions" indexName="ix_login_sessions_expiry"><column name="expires_at"/></createIndex>
 	</changeSet>
+	<changeSet id="add automatic budget copy option to user" author="wyatt">
+		<addColumn tableName="users">
+			<column name="auto_copy_budget" type="char(1)" defaultValue="N"><constraints nullable="false"/></column>
+		</addColumn>
+
+		<sql>ALTER TABLE users ADD CONSTRAINT cc_users_autocopybudget CHECK (auto_copy_budget IN ('Y', 'N'))</sql>
+	</changeSet>
 </databaseChangeLog>

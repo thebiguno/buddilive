@@ -245,6 +245,10 @@ function BuddiApp({ userConfig }) {
         refreshTransactions();
         refreshDescriptions();
       }
+      // The login task may have copied budgeted amounts into empty periods.
+      if (result?.budgetAmountsCopied > 0) {
+        setBudgetTreeVersion(v => v + 1);
+      }
     } catch (_) {}
   }, [refreshAccounts, refreshTransactions, refreshDescriptions]);
 
