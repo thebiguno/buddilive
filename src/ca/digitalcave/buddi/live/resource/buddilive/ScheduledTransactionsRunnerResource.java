@@ -56,8 +56,8 @@ public class ScheduledTransactionsRunnerResource extends ServerResource {
 				result.put("messages", messages);
 				
 				//Check for budgeted amounts which need to be copied forward into empty periods.
-				// This runs along with the scheduled transactions, so it happens once per login
-				// (and hourly while the app is left open).
+				// This runs along with the scheduled transactions, so it happens every time the
+				// app is loaded - on login and on a page reload - and hourly while it stays open.
 				int budgetAmountsCopied = 0;
 				if (user.isAutoCopyBudget()) {
 					budgetAmountsCopied = DataUpdater.copyBudgetedAmountsForward(user, sqlSession, userDate);

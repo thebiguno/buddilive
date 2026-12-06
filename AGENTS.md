@@ -142,6 +142,7 @@ Gotchas learned the hard way:
 - Theme/size are applied by setting `localStorage` `buddilive.theme` / `buddilive.size` then reloading, so the pre-paint bootstrap runs with them.
 - The login page is server-rendered (never loads React); the User ID input has **no `type` attribute**, so select inputs by DOM type (`i.type === 'text'`), never by CSS attribute selector, and submit with Enter.
 - Report menu item labels come from `i18n*.properties` overrides and may differ from the `t()` fallbacks in the code — check the rendered menu before scripting `--steps` clicks.
+- A flex row's control column needs `min-w-0`. Without it the column's `min-width: auto` floor is its *content* size, so a wide control pushes the row out of the dialog instead of shrinking — and a `<select>` sizes itself to its **widest option**, not its selected value, so one long option (the locale list has 875) can blow out a whole dialog. Pair it with `max-w-full` on the control.
 - Stop the server when done (see above).
 
 ## Testing (backend + frontend)
@@ -158,6 +159,8 @@ Throwaway users are recorded in `build/test-state-<file>.json` (gitignored) as t
 **Frontend** (`WebContent/react-ui/`, Vitest + React Testing Library): component and logic tests, run with `npm --prefix WebContent/react-ui test`. Tests live in `src/test/`. Component tests call `mockApi()` (in `src/test/mock-api.js`) in `beforeEach` to replace the `api` methods with spies, then override per test (e.g. `api.accounts.list.mockResolvedValue(...)`); the real `api` module is tested in `api.test.js` against a stubbed global `fetch`. `src/test/setup.js` unmounts the DOM, unstubbed globals, and restores spies after every test (vitest runs without `globals`).
 
 Add new tests in the matching location: `test/backend/*.test.mjs` for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage. The server log for backend tests is written to `build/test-server.log`.
+
+**Layout** (`scripts/screenshot/layout-check.mjs`, `npm run test:layout`): jsdom has no layout engine, so a vitest test cannot see overflow — layout/CSS changes are verified by measuring the real rendered page in Chrome. `npm run test:layout` logs in, opens System → Preferences, and exits non-zero when a control sticks out of the dialog, when a row's help button falls outside it, or when the selected value would be clipped; it also re-measures with the longest option selected, so an unusually long value cannot regress the layout. It writes `/tmp/buddi-layout-check.png`. Unlike the other two it is **not** part of `npm test`, because it needs a running server (see Run), a rebuilt UI (`npm --prefix WebContent/react-ui run build`), the system Chrome, and `BUDDI_TEST_PASSWORD` — run it by hand for any dialog or layout change.
 
 ## Test cases are required for every change
 

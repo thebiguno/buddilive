@@ -149,7 +149,7 @@ export function PreferencesEditor({ open, onClose }) {
 
   return (
     <Dialog open={open} onOpenChange={v => !v && onClose()}>
-      <DialogContent title={t('PREFERENCES', 'Preferences')} className="w-[480px]" onOk={handleSave} onCancel={onClose}>
+      <DialogContent title={t('PREFERENCES', 'Preferences')} className="w-[600px]" onOk={handleSave} onCancel={onClose}>
         {loading ? (
           <div className="p-4 text-sm text-gray-400">{t('LOADING', 'Loading...')}</div>
         ) : (
@@ -338,7 +338,9 @@ function FormRow({ label, children, onHelp }) {
   return (
     <div className="flex items-center gap-2">
       <label className="text-xs text-gray-700 w-28 flex-shrink-0">{label}</label>
-      <div className="flex-1">{children}</div>
+      {/* min-w-0 lets the control column shrink below its content, so a wide
+          control (such as the locale list) cannot push the row out of the dialog. */}
+      <div className="flex-1 min-w-0">{children}</div>
       {onHelp && (
         <button
           type="button"
