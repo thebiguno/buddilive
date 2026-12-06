@@ -590,9 +590,10 @@ public class DataUpdater {
 	 *
 	 * For each budget category, we walk back from the current period until we find the most
 	 * recent period which has at least one non-zero amount, then copy that amount forward,
-	 * period by period, until we reach the current period.  Only periods with no entry at all
-	 * are filled in; a period the user has already set (even to zero) is left alone, so an
-	 * amount the user deliberately cleared is never resurrected.
+	 * period by period, until we reach the current period.  This works the same way the
+	 * "Copy from Previous Period" button does: a period which already has a budgeted amount
+	 * is left alone, while a period which has been cleared (set to zero) counts as empty and
+	 * is filled in.
 	 *
 	 * This method includes an argument to specify what the current date is, so it can be run
 	 * for a date other than today.
@@ -660,23 +661,40 @@ public class DataUpdater {
 				continue;
 			}
 
-			//Copy that amount forward into every period after the source which has no entry of
-			//its own.  Periods the user has already set are left alone.
+			//Copy that amount forward into every period after the source.  A period which already
+			//has a budgeted amount is left alone; a period which the user has cleared (set to zero)
+			//counts as empty, the same way the "Copy from Previous Period" button treats it.
 			for (int forward = 1; forward < MAX_AUTO_COPY_PERIODS; forward++){
 				final Date targetStartDate = period.getBudgetPeriodOffset(sourceStartDate, forward);
 				if (targetStartDate.after(currentStartDate)){
 					break;
 				}
-				if (categoryEntries.containsKey(targetStartDate)){
-					continue;
+
+				final Entry existingEntry = categoryEntries.get(targetStartDate);
+				if (existingEntry != null){
+					final BigDecimal existingAmount = CryptoUtil.decryptBudgetAmount(existingEntry.getAmount(), user);
+					if (existingAmount.signum() != 0){
+						//The user has budgeted this period; leave it alone.
+						continue;
+					}
 				}
 
 				final Entry newEntry = new Entry();
 				newEntry.setCategoryId(categoryId);
-				newEntry.setDate(targetStartDate);
 				newEntry.setAmount(sourceAmount.toPlainString());
-				ConstraintsChecker.checkInsertEntry(newEntry, user, sqlSession);
-				final int count = entries.insertEntry(user, newEntry);
+				final int count;
+				if (existingEntry != null){
+					//Update the row which is already there, using the date it was stored with, so a
+					//period which was budgeted with an off-period date is still updated in place.
+					newEntry.setDate(existingEntry.getDate());
+					ConstraintsChecker.checkUpdateEntry(newEntry, user, sqlSession);
+					count = entries.updateEntry(user, newEntry);
+				}
+				else {
+					newEntry.setDate(targetStartDate);
+					ConstraintsChecker.checkInsertEntry(newEntry, user, sqlSession);
+					count = entries.insertEntry(user, newEntry);
+				}
 				if (count != 1){
 					throw new DatabaseException(String.format("Budget copy failed; expected 1 row, returned %s", count));
 				}

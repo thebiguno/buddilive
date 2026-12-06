@@ -219,20 +219,22 @@ describe('automatic budget copy', () => {
         assert.equal(budgetAmount(await period(u, 'MONTH', -2), category.id), 0, 'a period before the latest budget was filled');
     });
 
-    it('never overwrites a period the user has zeroed out', async () => {
+    it('fills a period the user has zeroed out, the way Copy from Previous Period does', async () => {
         const u = await newUser(ctx);
         const { category } = await budgetedInPast(u, 'MONTH');
 
-        // Zeroing a period is how the UI records "no budget for this period".
+        // Zeroing a period is how the UI records "no budget for this period".  The
+        // automatic copy treats it the way the Copy from Previous Period button does:
+        // a zeroed period counts as empty and gets the amount copied into it.
         const current = await period(u, 'MONTH', 0);
         await insertBudgetEntry(u, category.id, '0', current.date, 'MONTH');
 
         await setAutoCopyBudget(u, true);
         const result = await runLoginTasks(u);
 
-        assert.equal(budgetAmount(await period(u, 'MONTH', 0), category.id), 0, 'a period the user zeroed was resurrected');
-        // The empty months before it are still filled, since nothing else claims them.
-        assert.equal(result.budgetAmountsCopied, 2, `expected the two empty months to be filled: ${JSON.stringify(result)}`);
+        assert.equal(budgetAmount(await period(u, 'MONTH', 0), category.id), 250, 'a zeroed period was not filled');
+        // The two empty months in between are filled as well.
+        assert.equal(result.budgetAmountsCopied, 3, `expected three copied amounts: ${JSON.stringify(result)}`);
     });
 
     it('leaves periods before the most recent budget alone', async () => {
@@ -249,7 +251,10 @@ describe('automatic budget copy', () => {
         await setAutoCopyBudget(u, true);
         const result = await runLoginTasks(u);
 
-        assert.ok(!result.budgetAmountsCopied, `expected no copies: ${JSON.stringify(result)}`);
+        // The zeroed current period is filled from the most recent budget ...
+        assert.equal(result.budgetAmountsCopied, 1, `expected one copied amount: ${JSON.stringify(result)}`);
+        assert.equal(budgetAmount(await period(u, 'MONTH', 0), category.id), 99, 'the zeroed current period was not filled');
+        // ... and nothing before the source is touched.
         assert.equal(budgetAmount(await period(u, 'MONTH', -2), category.id), 0, 'a period before the source was filled');
         assert.equal(budgetAmount(await period(u, 'MONTH', -3), category.id), 250, 'the source period changed');
     });
