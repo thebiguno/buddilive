@@ -40,6 +40,13 @@ mkdir -p build/classes
 find src -name '*.java' | sort | xargs javac --release 21 -encoding UTF-8 \
   -cp "lib/*:WebContent/WEB-INF/lib/*" \
   -d build/classes
+
+# MyBatis mappers are resources; javac does not copy them.  Without this step a
+# stale copy under build/classes shadows the file you just edited (build/classes
+# precedes src on the run classpath), and the app silently runs the old SQL.
+find src -name '*.xml' | while read -r f; do
+  rel="${f#src/}"; mkdir -p "build/classes/$(dirname "$rel")"; cp "$f" "build/classes/$rel"
+done
 ```
 
 ## Run
@@ -118,7 +125,7 @@ Workflow:
    node shot.mjs /tmp/buddi-shot.png dark --fresh    # drop cookies first so server-side flags (e.g. premium) are re-read
    ```
 
-   `--steps` is applied after the theme reload: `{"click":text}` (clicks the deepest visible element whose trimmed text starts with `text` — tabs and menu items are plain divs, not buttons), `{"sleep":ms}`, `{"key":"Escape"}`. On login failure it saves `/tmp/buddi-login-fail.png` for debugging. **Read the PNGs back** to verify — do not assume a screenshot is correct from the exit code.
+   `--steps` is applied after the theme reload: `{"click":text}` (clicks the deepest visible element whose trimmed text starts with `text` — tabs and menu items are plain divs, not buttons), `{"clickTitle":title}` (for icon-only buttons such as the help circles, which have no text — clicks the last visible element with that `title` attribute), `{"sleep":ms}`, `{"key":"Escape"}`. On login failure it saves `/tmp/buddi-login-fail.png` for debugging. **Read the PNGs back** to verify — do not assume a screenshot is correct from the exit code.
 
 3. Seed demo data if the account is empty (charts/reports render nothing without data) — `node seed-demo-data.mjs` creates checking/savings/credit-card accounts, categories, a few months of transactions, and December budgets via the data API. Run it once per fresh account — re-running creates duplicate accounts/categories/transactions.
 
@@ -152,9 +159,32 @@ Throwaway users are recorded in `build/test-state-<file>.json` (gitignored) as t
 
 Add new tests in the matching location: `test/backend/*.test.mjs` for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage. The server log for backend tests is written to `build/test-server.log`.
 
+## Test cases are required for every change
+
+Every change — a new feature, a behaviour change, or a bugfix — ships with test
+cases. There is no "too small to test" exemption, and none for changes that look
+manual-only. Put the coverage in the matching location (`test/backend/*.test.mjs`
+for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage).
+
+The test comes first:
+
+1. Write the test **before** touching the implementation, and run it against the
+   unmodified code to confirm it fails for the right reason — the missing
+   behaviour, not a harness error.
+2. Make the change.
+3. Re-run the test and confirm it passes.
+
+A change with no test, or with a test that was never seen failing, is not done.
+
+The only exception is an explicit instruction from the user to skip tests. You may
+ask whether the tests may be skipped, but you must not skip them until the user
+confirms. Record the user's decision and the residual risk (in the commit message
+or a doc), so the omission is a recorded, conscious choice rather than a silent
+gap.
+
 ## Fixing a bug (standard process)
 
-For every bug that is fixed, do not fix-and-pray. Follow this order every time:
+For every bug that is fixed, do not fix-and-pray. Follow this order every time (the test-first rule above applies to every change, not just bugs):
 
 1. **Write a failing test first.** Before touching any source, add a regression test that reproduces the bug — in the matching location (`test/backend/*.test.mjs` for API coverage, `src/test/*.test.{js,jsx}` for frontend coverage) — then run it and verify it fails for the right reason (the bug, not a harness error). A fix without a failing-then-passing test is not done.
 2. Check PostgreSQL is running (see above), then start the server (see Run).

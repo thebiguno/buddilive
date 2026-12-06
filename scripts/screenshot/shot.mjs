@@ -3,7 +3,9 @@
 //   node shot.mjs <outfile> [theme] [size] [--steps=<json>] [--fresh]
 // Steps is a JSON array like [{"click":"My Budget"},{"sleep":500},{"key":"Escape"}]
 // applied after the theme reload; "click" presses the first visible button /
-// menuitem / link whose trimmed text starts with the given text. --fresh drops
+// menuitem / link whose trimmed text starts with the given text, and
+// "clickTitle" presses the last visible element with that title attribute (for
+// icon-only buttons such as the help circles). --fresh drops
 // cookies first so server-side user flags (e.g. premium) are re-read.
 // Logs in with the shared test account, waits for the app, optionally sets
 // localStorage view settings + reload, then captures the current view.
@@ -116,6 +118,20 @@ try {
       }, step.click);
       if (!clicked) {
         throw new Error('No clickable element found for step: ' + step.click);
+      }
+      await sleep(step.wait || 700);
+    }
+    else if (step.clickTitle) {
+      // For icon-only buttons (the help circles), which have no text to match.
+      const clicked = await page.evaluate((title) => {
+        const els = [...document.querySelectorAll(`[title="${title}"]`)]
+          .filter(e => e.offsetParent !== null);
+        const el = els[els.length - 1]; // topmost (later in DOM) match wins
+        if (el) { el.click(); return true; }
+        return false;
+      }, step.clickTitle);
+      if (!clicked) {
+        throw new Error('No element found with title: ' + step.clickTitle);
       }
       await sleep(step.wait || 700);
     }
