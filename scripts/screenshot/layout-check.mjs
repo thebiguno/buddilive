@@ -6,6 +6,8 @@
 //   1. The account/transaction splitter is a dark surface in dark mode (and stays
 //      light in light mode) - it used to be a glaring white stripe in dark mode.
 //   2. The Preferences dialog contains its controls (nothing overflows the dialog).
+//   3. Clicking a chart (pie segment or chart background) leaves no stray focus
+//      ring over the chart, while keyboard focus still shows one.
 //
 // Usage:
 //   npm run test:layout      (or: node layout-check.mjs from scripts/screenshot)
@@ -263,6 +265,100 @@ try {
 
   await page.screenshot({ path: '/tmp/buddi-layout-check-prefs.png' });
   console.log('  screenshot        /tmp/buddi-layout-check-prefs.png');
+
+  // ---------------------------------------------------------------- Charts
+  // Clicking a chart used to leave Chrome's default focus ring around the
+  // focused SVG surface (or pie sector) - a stray blue rectangle over the chart.
+  console.log('Chart click focus rings:');
+  // Close any dialog the earlier checks left open (the Preferences dialog has
+  // an OK button too, which would swallow the interval dialog's OK).
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  await clickText('Reports');
+  await clickText('Expenses Graph by Category');
+  await page.waitForSelector('[role="dialog"]', { timeout: 10000 });
+  await clickText('OK'); // Select Interval dialog; "This Month" is the default
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: 10000 });
+  await page.waitForSelector('.recharts-pie-sector path', { timeout: 15000 });
+  await sleep(500);
+
+  // Click an inside point of a pie sector (the bbox centre can fall outside an
+  // arc), sampled with elementFromPoint.
+  const clickPieSector = async () => {
+    const pt = await page.evaluate(() => {
+      const el = document.querySelectorAll('.recharts-pie-sector path')[3];
+      if (!el) { return null; }
+      const r = el.getBoundingClientRect();
+      for (let fy = 0.05; fy <= 0.95; fy += 0.05) {
+        for (let fx = 0.05; fx <= 0.95; fx += 0.05) {
+          const x = r.left + r.width * fx, y = r.top + r.height * fy;
+          const hit = document.elementFromPoint(x, y);
+          if (hit && (hit === el || el.contains(hit))) { return { x, y }; }
+        }
+      }
+      return null;
+    });
+    if (!pt) {
+      const diag = await page.evaluate(() => {
+        const el = document.querySelectorAll('.recharts-pie-sector path')[3];
+        if (!el) { return 'sector missing'; }
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return `rect=${Math.round(r.width)}x${Math.round(r.height)} centerHit=${hit ? hit.tagName + '.' + (hit.getAttribute('class') || '') : 'null'}`;
+      });
+      throw new Error(`no inside point found for a pie sector (${diag})`);
+    }
+    await page.mouse.click(pt.x, pt.y);
+    await sleep(400);
+  };
+
+  const focusedOutline = () => page.evaluate(() => {
+    const ae = document.activeElement;
+    if (!ae || ae === document.body) { return { visible: false, tag: '(body)', outline: 'none' }; }
+    const cs = getComputedStyle(ae);
+    const cls = (ae.getAttribute('class') || '').split(' ')[0];
+    return {
+      visible: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0,
+      tag: ae.tagName + (cls ? '.' + cls : ''),
+      outline: cs.outline,
+    };
+  });
+
+  await clickPieSector();
+  let fo = await focusedOutline();
+  check('clicking a pie segment leaves no focus ring', !fo.visible,
+    `focused ${fo.tag} outline=${fo.outline}`);
+
+  // Click the chart background (near the top-left corner of the chart area,
+  // away from the pie itself).
+  const bg = await page.evaluate(() => {
+    const r = document.querySelector('.recharts-responsive-container').getBoundingClientRect();
+    return { x: r.left + r.width * 0.08, y: r.top + r.height * 0.1 };
+  });
+  await page.mouse.click(bg.x, bg.y);
+  await sleep(400);
+  fo = await focusedOutline();
+  check('clicking the chart background leaves no focus ring', !fo.visible,
+    `focused ${fo.tag} outline=${fo.outline}`);
+
+  // Keyboard focus must still show a ring - recharts' accessibility layer
+  // depends on it. Tab until the chart surface takes focus (it may be many
+  // stops down the tab order); if it is unreachable, skip the check.
+  let tabbed = false;
+  for (let i = 0; i < 60 && !tabbed; i++) {
+    await page.keyboard.press('Tab');
+    tabbed = await page.evaluate(() => {
+      const ae = document.activeElement;
+      return !!ae && ae.tagName === 'svg' && (ae.getAttribute('class') || '').includes('recharts-surface');
+    });
+  }
+  if (tabbed) {
+    fo = await focusedOutline();
+    check('keyboard focus on the chart still shows a ring', fo.visible, `outline=${fo.outline}`);
+  }
+  else {
+    console.log('  note            chart surface not reachable via Tab; keyboard-ring check skipped');
+  }
 }
 finally {
   await browser.close();

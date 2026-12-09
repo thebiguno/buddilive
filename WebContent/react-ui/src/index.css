@@ -209,3 +209,13 @@ html, body, #root {
 [data-theme="dark"] .recharts-tooltip-item {
 	color: #c9c9cf !important;
 }
+
+/* Clicking a chart focuses its SVG surface (tabindex=0, from recharts' keyboard
+   accessibility layer) or a pie sector; Chrome then draws its default focus
+   ring around the focused element, leaving a stray blue rectangle over the
+   chart. Suppress the ring for pointer focus only - keyboard focus matches
+   :focus-visible and keeps its indicator. */
+.recharts-wrapper :focus:not(:focus-visible),
+.recharts-surface:focus:not(:focus-visible) {
+	outline: none;
+}

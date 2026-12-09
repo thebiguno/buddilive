@@ -3,10 +3,13 @@
 //   node shot.mjs <outfile> [theme] [size] [--steps=<json>] [--fresh]
 // Steps is a JSON array like [{"click":"My Budget"},{"sleep":500},{"key":"Escape"}]
 // applied after the theme reload; "click" presses the first visible button /
-// menuitem / link whose trimmed text starts with the given text, and
-// "clickTitle" presses the last visible element with that title attribute (for
-// icon-only buttons such as the help circles). --fresh drops
-// cookies first so server-side user flags (e.g. premium) are re-read.
+// menuitem / link whose trimmed text starts with the given text, "clickTitle"
+// presses the last visible element with that title attribute (for icon-only
+// buttons such as the help circles), and "clickSel" presses a point inside the
+// nth element matching a CSS selector: "at": "center" (default), "sample" (first
+// point whose elementFromPoint hit is inside the element, for irregular shapes
+// like pie sectors), or {fx, fy} fractions of its bbox. "eval" evaluates a JS
+// expression in the page and prints the result (diagnostics).
 // Logs in with the shared test account, waits for the app, optionally sets
 // localStorage view settings + reload, then captures the current view.
 // A persistent profile keeps the cookie-consent decision across runs.
@@ -134,6 +137,40 @@ try {
         throw new Error('No element found with title: ' + step.clickTitle);
       }
       await sleep(step.wait || 700);
+    }
+    else if (step.clickSel) {
+      // Click a point inside an element selected by CSS. "at": "center" (default),
+      // "sample" scans the bbox with elementFromPoint for an inside hit, or
+      // {fx, fy} fractions of the bbox (0..1).
+      const pt = await page.evaluate((sel, nth, at) => {
+        const els = [...document.querySelectorAll(sel)].filter(e => e.offsetParent !== null || e.ownerSVGElement);
+        const el = els[nth || 0];
+        if (!el) { return null; }
+        const r = el.getBoundingClientRect();
+        if (at === 'sample') {
+          for (let fy = 0.05; fy <= 0.95; fy += 0.05) {
+            for (let fx = 0.05; fx <= 0.95; fx += 0.05) {
+              const x = r.left + r.width * fx, y = r.top + r.height * fy;
+              const hit = document.elementFromPoint(x, y);
+              if (hit && (hit === el || (el.contains && el.contains(hit)))) { return { x, y }; }
+            }
+          }
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        if (at && typeof at === 'object') {
+          return { x: r.left + r.width * at.fx, y: r.top + r.height * at.fy };
+        }
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, step.clickSel, step.nth, step.at);
+      if (!pt) {
+        throw new Error('clickSel: no visible element for selector ' + step.clickSel + ' nth ' + (step.nth || 0));
+      }
+      await page.mouse.click(pt.x, pt.y);
+      await sleep(step.wait || 700);
+    }
+    else if (step.eval) {
+      const result = await page.evaluate(step.eval);
+      console.log('eval:', JSON.stringify(result));
     }
   }
 
