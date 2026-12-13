@@ -147,7 +147,13 @@ Gotchas learned the hard way:
 
 ## Testing (backend + frontend)
 
-`npm test` runs the whole suite (backend then frontend; both always run, so a failure in one half cannot mask the other — see `scripts/run-tests.mjs`). `npm run test:backend` and `npm run test:frontend` run the halves separately. Requires Node >= 22.12 (vitest 5).
+`npm test` runs the whole suite (backend, frontend, then the supply-chain gates: dependency audit and install-script policy; every suite always runs, so a failure in one cannot mask the others — see `scripts/run-tests.mjs`). `npm run test:backend` and `npm run test:frontend` run the halves separately. Requires Node >= 22.12 (vitest 5).
+
+**Supply-chain protection** (also runnable individually: `npm run audit`, `npm run check:install-scripts`):
+
+- `npm run audit` fails the suite when either JS package (`WebContent/react-ui`, `scripts/screenshot`) has a known moderate-or-worse advisory in its dependency tree (prod and dev). Run `npm audit` inside the package to see details. Needs network access (it queries the npm advisory endpoint), so offline machines will fail this suite.
+- `npm run check:install-scripts` fails when a dependency has install scripts not yet covered by an `allowScripts` entry in the package's `package.json` (npm blocks unapproved lifecycle scripts by default; this gate needs npm >= 11.21). It fails closed — a missing install or unexpected npm output also fails the gate. When it fails, run `npm install-scripts ls` in that package, review the scripts, then `npm install-scripts approve <pkg>` (pinned to the reviewed version by default) or `npm install-scripts deny <pkg>`.
+- Both JS packages carry an `.npmrc` with `min-release-age=7`: when npm *resolves* versions (i.e. `npm install` / `npm update` against a range), it refuses versions published in the last 7 days, so a compromised release has time to be detected before it can be installed. Note this gates resolution only — `npm ci` installs the committed `package-lock.json` as-is, so a bad version already in a lockfile is not caught here (the audit gate is the backstop for that). For an urgent fix to a specific package, add it to `min-release-age-exclude[]=` in that `.npmrc` (and remove it afterwards). Requires npm >= 11.10.
 
 **Backend** (`test/backend/`, `node:test`): each test file runs in its own process with its own server instance on a free port (files run in parallel). Per file: check PostgreSQL is accepting connections (aborts with an error if not), sweep users left behind by a previously killed run (see state file below), start the local server, run the tests, then delete every throwaway user the file created (HTTP delete, psql fallback) and stop the server.
 

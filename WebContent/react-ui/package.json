@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm audit --omit=dev --audit-level=moderate 2>&1 || true && vite build",
+    "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run"
   },
@@ -41,5 +41,8 @@
     "jsdom": "^31.0.1",
     "vite": "^8.3.8",
     "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true
   }
 }

@@ -10,6 +10,8 @@
     "test": "node scripts/run-tests.mjs",
     "test:backend": "node --test test/backend/",
     "test:frontend": "npm --prefix WebContent/react-ui test",
-    "test:layout": "cd scripts/screenshot && node layout-check.mjs"
+    "test:layout": "cd scripts/screenshot && node layout-check.mjs",
+    "audit": "node scripts/audit-deps.mjs",
+    "check:install-scripts": "node scripts/check-install-scripts.mjs"
   }
 }
