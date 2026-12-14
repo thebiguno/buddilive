@@ -148,6 +148,83 @@ export async function ensureCached(cache, locked, onError, maxAgeMs = 0) {
     await Promise.all(workers);
 }
 
+// Returns the names of packages listed directly in a package.json (any
+// dependency type), so reports can mark them for prioritised upgrades.
+// peerDependencies are included: a deprecated peer dep is still the
+// project's own declared dependency.
+export function directDependencyNames(manifest) {
+    return new Set([
+        ...Object.keys(manifest?.dependencies ?? {}),
+        ...Object.keys(manifest?.devDependencies ?? {}),
+        ...Object.keys(manifest?.optionalDependencies ?? {}),
+        ...Object.keys(manifest?.peerDependencies ?? {}),
+    ]);
+}
+
+// Classifies locked {name, version} pairs against a minimum publish age.
+// Returns { tooNew, unknown }: tooNew entries carry the publish date and
+// age in days; unknown entries are versions with no verifiable publish time
+// (missing cache entry, failed fetch, or an unparseable date) — a garbage
+// date is not evidence of age, so it fails closed like a missing entry.
+export function classifyPublishAges(cache, locked, minAgeMs, now) {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const tooNew = [];
+    const unknown = [];
+    for (const { name, version } of locked) {
+        const entry = cache[name];
+        const published = entry && typeof entry === 'object' && entry.versions ? entry.versions[version]?.published : undefined;
+        if (published === undefined) {
+            unknown.push({ name, version });
+            continue;
+        }
+        const age = now - Date.parse(published);
+        if (Number.isNaN(age)) {
+            unknown.push({ name, version, reason: `unparseable publish date: ${published}` });
+            continue;
+        }
+        if (age < minAgeMs) {
+            tooNew.push({ name, version, published, ageDays: (age / DAY_MS).toFixed(1) });
+        }
+    }
+    return { tooNew, unknown };
+}
+
+// Returns the locked packages the registry marks as deprecated, with the
+// maintainer's notice. Duplicate name@version pairs (nested lockfile
+// entries) are reported once. Empty-string notices are skipped.
+export function findDeprecated(cache, locked) {
+    const deprecated = [];
+    const seen = new Set();
+    for (const { name, version } of locked) {
+        const key = `${name}@${version}`;
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        const entry = cache[name];
+        const notice = entry && typeof entry === 'object' && entry.versions ? entry.versions[version]?.deprecated : undefined;
+        if (typeof notice === 'string' && notice.length > 0) {
+            deprecated.push({ name, version, notice });
+        }
+    }
+    return deprecated;
+}
+
+// Returns the state of a deprecation report: 'found' when at least one
+// deprecated package was reported (even if registry data was incomplete —
+// the per-package lines above already flag what is missing), 'incomplete'
+// when nothing was found but registry data could not be fully fetched,
+// otherwise 'clean'.
+export function deprecationReportState(deprecatedCount, fetchFailed) {
+    if (deprecatedCount > 0) {
+        return 'found';
+    }
+    if (fetchFailed) {
+        return 'incomplete';
+    }
+    return 'clean';
+}
+
 // Reads the locked {name, version} pairs from a lockfile v3 `packages` map.
 // Throws on anything else (missing packages map = lockfile v1/v2 or a
 // mis-rooted file) — a gate must never vacuously pass on an unparsed tree.

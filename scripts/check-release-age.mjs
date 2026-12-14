@@ -19,7 +19,7 @@ import { readFile } from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadCache, saveCache, ensureCached, lockedPackages } from './npm-registry.mjs';
+import { loadCache, saveCache, ensureCached, lockedPackages, classifyPublishAges } from './npm-registry.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const projects = ['WebContent/react-ui', 'scripts/screenshot'];
@@ -71,39 +71,19 @@ for (const project of projects) {
         projectFailed = true;
     });
 
-    const tooNew = [];
-    const unknown = [];
-    for (const { name, version } of locked) {
-        const entry = cache[name];
-        const published = entry && typeof entry === 'object' && entry.versions ? entry.versions[version]?.published : undefined;
-        if (published === undefined) {
-            unknown.push(`${name}@${version}`);
-            continue;
-        }
-        const age = now - Date.parse(published);
-        if (Number.isNaN(age)) {
-            // A garbage publish date is not verifiable evidence of age —
-            // fail closed like a missing entry rather than passing silently.
-            unknown.push(`${name}@${version} (unparseable publish date: ${published})`);
-            continue;
-        }
-        if (age < MIN_AGE_MS) {
-            const ageDays = (age / (24 * 60 * 60 * 1000)).toFixed(1);
-            tooNew.push(`${name}@${version} (published ${published}, ${ageDays} days ago)`);
-        }
-    }
+    const { tooNew, unknown } = classifyPublishAges(cache, locked, MIN_AGE_MS, now);
 
     if (unknown.length > 0) {
         failed = true;
         projectFailed = true;
-        console.error(`${project}: FAILED — no registry publish time for: ${unknown.join(', ')}`);
+        console.error(`${project}: FAILED — no registry publish time for: ${unknown.map((u) => u.reason ? `${u.name}@${u.version} (${u.reason})` : `${u.name}@${u.version}`).join(', ')}`);
     }
     if (tooNew.length > 0) {
         failed = true;
         projectFailed = true;
         console.error(`${project}: FAILED — ${tooNew.length} locked package(s) published within the last ${MIN_AGE_DAYS} days (quarantined):`);
         for (const entry of tooNew) {
-            console.error(`  - ${entry}`);
+            console.error(`  - ${entry.name}@${entry.version} (published ${entry.published}, ${entry.ageDays} days ago)`);
         }
         console.error('Wait out the quarantine window, or pin the previous version.');
     }

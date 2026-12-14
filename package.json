@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "test:backend": "node --test test/backend/",
+    "test:scripts": "node --test test/scripts/",
     "test:frontend": "npm --prefix WebContent/react-ui test",
     "test:layout": "cd scripts/screenshot && node layout-check.mjs",
     "audit": "node scripts/audit-deps.mjs",

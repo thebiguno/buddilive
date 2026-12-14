@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadCache, saveCache, ensureCached, lockedPackages } from './npm-registry.mjs';
+import { loadCache, saveCache, ensureCached, lockedPackages, directDependencyNames, findDeprecated, deprecationReportState } from './npm-registry.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const projects = ['WebContent/react-ui', 'scripts/screenshot'];
@@ -55,36 +55,22 @@ for (const project of projects) {
         continue;
     }
 
-    const direct = new Set([
-        ...Object.keys(manifest.dependencies ?? {}),
-        ...Object.keys(manifest.devDependencies ?? {}),
-        ...Object.keys(manifest.optionalDependencies ?? {}),
-    ]);
+    const direct = directDependencyNames(manifest);
 
+    let projectFetchFailed = false;
     await ensureCached(cache, locked, (name, message) => {
         console.error(`${project}: WARNING — could not fetch registry metadata for ${name}: ${message}`);
+        projectFetchFailed = true;
         anyFetchFailed = true;
     }, NOTICE_MAX_AGE_MS);
 
-    const deprecated = [];
-    const seen = new Set();
-    for (const { name, version } of locked) {
-        const key = `${name}@${version}`;
-        if (seen.has(key)) {
-            continue; // the same name@version can appear in nested lockfile entries
-        }
-        seen.add(key);
-        const entry = cache[name];
-        const notice = entry && typeof entry === 'object' && entry.versions ? entry.versions[version]?.deprecated : undefined;
-        if (typeof notice === 'string' && notice.length > 0) {
-            deprecated.push({ name, version, notice, isDirect: direct.has(name) });
-        }
-    }
+    const deprecated = findDeprecated(cache, locked).map((d) => ({ ...d, isDirect: direct.has(d.name) }));
 
-    if (deprecated.length === 0 && anyFetchFailed) {
+    const state = deprecationReportState(deprecated.length, projectFetchFailed);
+    if (state === 'incomplete') {
         console.log(`${project}: cannot report deprecations — registry data incomplete (see warnings above)`);
     }
-    else if (deprecated.length === 0) {
+    else if (state === 'clean') {
         console.log(`${project}: no deprecated dependencies`);
     }
     else {
@@ -100,7 +86,10 @@ for (const project of projects) {
 
 await saveCache(cache);
 
-if (sawDeprecation) {
+if (sawDeprecation && anyFetchFailed) {
+    console.log('\nDeprecated dependencies found, but the report is incomplete — some registry data could not be fetched (warnings above).');
+}
+else if (sawDeprecation) {
     console.log('\nDeprecated dependencies found — warnings above are non-fatal.');
 }
 else if (anyFetchFailed) {
