@@ -1,9 +1,10 @@
 // Runs the backend and frontend test suites plus the supply-chain gates
-// (dependency audit, install-script policy). Every suite always runs so a
-// failure in one does not mask the others; exits non-zero if any fails.
+// (dependency audit, install-script policy, release-age quarantine). Every
+// suite always runs so a failure in one does not mask the others; exits
+// non-zero if any fails.
 import { spawn } from 'node:child_process';
 
-const suites = ['test:backend', 'test:frontend', 'audit', 'check:install-scripts'];
+const suites = ['test:backend', 'test:frontend', 'audit', 'check:install-scripts', 'check:release-age', 'check:deprecations'];
 const results = [];
 for (const suite of suites) {
     console.log(`\n=== ${suite} ===`);

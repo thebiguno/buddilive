@@ -4,7 +4,8 @@
   "version": "1.1.0",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.12",
+    "npm": ">=11.21"
   },
   "scripts": {
     "test": "node scripts/run-tests.mjs",
@@ -12,6 +13,8 @@
     "test:frontend": "npm --prefix WebContent/react-ui test",
     "test:layout": "cd scripts/screenshot && node layout-check.mjs",
     "audit": "node scripts/audit-deps.mjs",
-    "check:install-scripts": "node scripts/check-install-scripts.mjs"
+    "check:install-scripts": "node scripts/check-install-scripts.mjs",
+    "check:release-age": "node scripts/check-release-age.mjs",
+    "check:deprecations": "node scripts/check-deprecations.mjs"
   }
 }
