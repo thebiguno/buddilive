@@ -147,7 +147,7 @@ Gotchas learned the hard way:
 
 ## Testing (backend + frontend)
 
-`npm test` runs the whole suite (backend, frontend, then the supply-chain gates: dependency audit, install-script policy, and release-age quarantine, plus a non-fatal deprecation report; every suite always runs, so a failure in one cannot mask the others — see `scripts/run-tests.mjs`). `npm run test:backend` and `npm run test:frontend` run the halves separately. Requires Node >= 22.12 (vitest 5) and npm >= 11.21 (pinned via `engines` in every package.json; the install-script gate and `.npmrc` supply-chain settings need it).
+`npm test` runs the whole suite (supply-chain gates first — dependency audit, install-script policy, release-age quarantine, plus a non-fatal deprecation report — then the backend and frontend tests; every suite always runs, so a failure in one cannot mask the others — see `scripts/run-tests.mjs`). `npm run test:backend` and `npm run test:frontend` run the halves separately. Requires Node >= 22.12 (vitest 5) and npm >= 11.21 (pinned via `engines` in every package.json; the install-script gate and `.npmrc` supply-chain settings need it).
 
 **Supply-chain protection** (also runnable individually: `npm run audit`, `npm run check:install-scripts`, `npm run check:release-age`, `npm run check:deprecations`):
 
