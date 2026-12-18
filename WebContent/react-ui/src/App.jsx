@@ -357,6 +357,7 @@ function BuddiApp({ userConfig }) {
           try {
             await api.categories.save({ action: 'undelete', id: selectedBudgetNode.id });
             refreshSplitSources();
+            setBudgetTreeVersion(v => v + 1);
             setSelectedBudgetNode(null);
           } catch (e) { showError(e); }
           setConfirmDialog(null);
@@ -370,6 +371,7 @@ function BuddiApp({ userConfig }) {
           try {
             await api.categories.save({ action: 'delete', id: selectedBudgetNode.id });
             refreshSplitSources();
+            setBudgetTreeVersion(v => v + 1);
             setSelectedBudgetNode(null);
           } catch (e) { showError(e); }
           setConfirmDialog(null);

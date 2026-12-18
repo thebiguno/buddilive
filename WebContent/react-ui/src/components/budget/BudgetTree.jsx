@@ -77,7 +77,7 @@ function BudgetRow({ node, depth, selectedId, onSelect, onEditAmount, stripe, on
         {/* Current (editable) */}
         <div
           className="w-[18%] text-right px-2 border-r border-gray-200 py-0.5 flex-shrink-0"
-          onClick={e => { e.stopPropagation(); startEdit(); }}
+          onClick={() => { if (!editing) startEdit(); }}
         >
           {editing ? (
             <input

@@ -289,4 +289,41 @@ describe('preferences', () => {
         const storedEmail = psqlQuery(`SELECT email FROM users WHERE id = ${u.user.id};`).trim();
         assert.equal(storedEmail, u.email, `email not stored: ${storedEmail}`);
     });
+
+    it('accepts the blank (Default) locale but rejects a blank currency', async () => {
+        const u = await newUser(ctx);
+        // A blank currency is invalid: the currency must always be an explicit pick
+        // (Preferences no longer offers a Default option for currency).
+        const bad = await postPrefs(u, {
+            action: 'update',
+            encrypt: false,
+            useTwoFactor: false,
+            storeEmail: false,
+            locale: 'en_US',
+            currency: '',
+            dateFormat: '',
+            showDeleted: true,
+        });
+        assert.equal(bad.status, 400, 'expected blank currency to be rejected, got HTTP ' + bad.status);
+        // A blank locale remains valid (Default) and round-trips.
+        const res = await postPrefs(u, {
+            action: 'update',
+            encrypt: false,
+            useTwoFactor: false,
+            storeEmail: false,
+            locale: '',
+            currency: 'USD',
+            dateFormat: '',
+            showDeleted: true,
+        });
+        assert.equal(res.status, 200, 'saving Default locale failed: HTTP ' + res.status);
+        const prefs = await getPrefs(u);
+        assert.equal(prefs.locale, '', 'locale not Default: ' + JSON.stringify(prefs));
+        assert.equal(prefs.currency, 'USD', 'currency not USD: ' + JSON.stringify(prefs));
+        // Reading data with the Default locale must not break the read path.
+        const listRes = await authedFetch(u.baseUrl + 'data/accounts.json', u.cookie);
+        assert.equal(listRes.status, 200, 'accounts list failed with Default locale: HTTP ' + listRes.status);
+        const listBody = await listRes.json();
+        assert.equal(listBody.success, true, 'accounts list body: ' + JSON.stringify(listBody));
+    });
 });

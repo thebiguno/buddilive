@@ -256,7 +256,6 @@ export function PreferencesEditor({ open, onClose }) {
             </FormRow>
             <FormRow label={t('CURRENCY', 'Currency')} onHelp={() => setHelpKey('currency')}>
               <Select className="flex-1" value={currency} onChange={e => setCurrency(e.target.value)}>
-                <option value="">{t('DEFAULT', 'Default')}</option>
                 {currencies.map((c, i) => c.value === '' ? <option key={`sep-${i}`} disabled>───────────</option> : <option key={c.value} value={c.value}>{c.text}</option>)}
               </Select>
             </FormRow>

@@ -87,4 +87,34 @@ describe('PreferencesEditor', () => {
         await waitFor(() => expect(api.preferences.save).toHaveBeenCalled());
         expect(api.preferences.save.mock.calls[0][0].autoCopyBudget).toBe(false);
     });
+
+    it('offers a Default option for locale but not for currency', async () => {
+        api.preferences.get.mockResolvedValue(PREFS);
+        api.get.mockImplementation(async (url) => {
+            if (String(url).includes('stores/locales')) {
+                return { data: [{ value: 'en_US', text: 'English (United States)' }] };
+            }
+            if (String(url).includes('stores/currencies')) {
+                return { data: [{ value: 'CAD', text: 'CAD' }, { value: 'USD', text: 'USD' }] };
+            }
+            return { data: [] };
+        });
+        api.preferences.save.mockResolvedValue({ success: true });
+        render(
+            <AppProvider userConfig={{ identifier: 'test@example.ca' }}>
+                <PreferencesEditor open={true} onClose={vi.fn()} />
+            </AppProvider>
+        );
+
+        await screen.findByLabelText(AUTO_COPY_LABEL);
+        const selects = [...document.querySelectorAll('select')];
+        const localeSelect = selects.find(s => [...s.options].some(o => o.value === 'en_US'));
+        const currencySelect = selects.find(s => [...s.options].some(o => o.value === 'CAD'));
+        expect(localeSelect).toBeDefined();
+        expect(currencySelect).toBeDefined();
+        // Locale keeps its "Default" option; currency must be an explicit pick
+        // (the backend rejects blank currency codes).
+        expect([...localeSelect.options].some(o => o.value === '')).toBe(true);
+        expect([...currencySelect.options].some(o => o.value === '')).toBe(false);
+    });
 });
